@@ -1,8 +1,9 @@
 import { Building2, Clock, ExternalLink, MapPin, Phone } from "lucide-react-native";
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Linking, StyleSheet, Text, View } from "react-native";
 
 import type { Outlet } from "../../types/api";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme/tokens";
+import { COLORS, RADIUS, SHADOWS, SPACING, TOUCH_TARGET } from "../../theme/tokens";
+import ScalePressable from "../common/ScalePressable";
 
 interface OutletCardProps {
   outlet: Outlet;
@@ -71,35 +72,43 @@ export default function OutletCard({ outlet, distanceLabel, onSelect }: OutletCa
         </View>
       </View>
 
-      {/* Action Buttons */}
+      {/* Action Buttons — label ringkas + padding cukup agar tidak pernah tumpang tindih */}
       <View style={styles.actionRow}>
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel={`Telepon outlet ${outlet.name}`}
-          style={({ pressed }) => [styles.actionTouch, pressed && styles.pressed]}
+          style={styles.actionTouch}
           onPress={handleCall}
         >
           <View style={[styles.actionButton, styles.callButton]}>
             <Phone size={15} color={COLORS.brandBlueDark} />
-            <Text style={styles.callButtonText} numberOfLines={1}>
-              Hubungi Outlet
+            <Text
+              style={styles.callButtonText}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              Hubungi
             </Text>
           </View>
-        </Pressable>
+        </ScalePressable>
 
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel={`Buka rute peta ke ${outlet.name}`}
-          style={({ pressed }) => [styles.actionTouch, pressed && styles.pressed]}
+          style={styles.actionTouch}
           onPress={handleOpenMaps}
         >
           <View style={[styles.actionButton, styles.mapsButton]}>
-            <ExternalLink size={15} color={COLORS.textOnAccent} />
-            <Text style={styles.mapsButtonText} numberOfLines={1}>
-              Buka di Maps
+            <ExternalLink size={15} color={COLORS.textPrimary} />
+            <Text
+              style={styles.mapsButtonText}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              Buka Maps
             </Text>
           </View>
-        </Pressable>
+        </ScalePressable>
       </View>
     </View>
   );
@@ -107,13 +116,13 @@ export default function OutletCard({ outlet, distanceLabel, onSelect }: OutletCa
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: SPACING.base,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
     marginBottom: SPACING.md,
-    ...SHADOWS.subtle,
+    ...SHADOWS.card,
   },
   topRow: {
     flexDirection: "row",
@@ -182,6 +191,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
     color: COLORS.brandBlueDark,
+    fontVariant: ["tabular-nums"],
   },
   statusBadge: {
     flexDirection: "row",
@@ -237,6 +247,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textSecondary,
     flex: 1,
+    fontVariant: ["tabular-nums"],
   },
   actionRow: {
     flexDirection: "row",
@@ -248,24 +259,27 @@ const styles = StyleSheet.create({
   },
   actionTouch: {
     flex: 1,
-    minHeight: 44,
+    minWidth: 0,
+    minHeight: TOUCH_TARGET.min,
   },
   actionButton: {
     flex: 1,
-    minHeight: 44,
+    minHeight: TOUCH_TARGET.min,
     borderRadius: RADIUS.button,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 12,
     gap: 6,
   },
   callButton: {
     backgroundColor: COLORS.brandBlueSoft,
     borderWidth: 1,
-    borderColor: COLORS.brandBlue,
+    borderColor: "rgba(36, 118, 188, 0.25)",
   },
   callButtonText: {
-    fontSize: 12,
+    flexShrink: 1,
+    fontSize: 13,
     fontWeight: "700",
     color: COLORS.brandBlueDark,
   },
@@ -273,9 +287,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.brandBlue,
   },
   mapsButtonText: {
-    fontSize: 12,
+    flexShrink: 1,
+    fontSize: 13,
     fontWeight: "700",
-    color: COLORS.textOnAccent,
+    color: COLORS.textPrimary,
   },
   pressed: {
     opacity: 0.8,

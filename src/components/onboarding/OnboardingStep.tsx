@@ -9,6 +9,7 @@ import {
   WashingMachine,
 } from "lucide-react-native";
 import { StyleSheet, Text, View } from "react-native";
+import Animated, { FadeInRight, FadeOutLeft } from "react-native-reanimated";
 
 import type { OnboardingData } from "../../features/onboarding/onboardingData";
 import { COLORS, RADIUS, SHADOWS } from "../../theme/tokens";
@@ -161,7 +162,11 @@ export default function OnboardingStep({
   };
 
   return (
-    <View style={styles.container}>
+    <Animated.View
+      entering={FadeInRight.duration(300)}
+      exiting={FadeOutLeft.duration(200)}
+      style={styles.container}
+    >
       {/* Visual Context Card Area */}
       <View
         style={[
@@ -196,7 +201,7 @@ export default function OnboardingStep({
           </View>
         ))}
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -208,25 +213,26 @@ const styles = StyleSheet.create({
   illustrationBackdrop: {
     width: "100%",
     maxWidth: 380,
-    height: 240,
-    borderRadius: RADIUS.card,
-    padding: 16,
+    height: 248,
+    borderRadius: 24,
+    padding: 18,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 20,
+    marginBottom: 24,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
+    ...SHADOWS.card,
   },
   compactIllustrationBackdrop: {
-    height: 195,
-    marginBottom: 14,
-    padding: 12,
+    height: 204,
+    marginBottom: 16,
+    padding: 14,
   },
   previewCard: {
     width: "100%",
     backgroundColor: COLORS.surfacePrimary,
-    borderRadius: RADIUS.button,
-    padding: 14,
+    borderRadius: 18,
+    padding: 16,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
     ...SHADOWS.subtle,
@@ -419,11 +425,11 @@ const styles = StyleSheet.create({
   title: {
     maxWidth: 380,
     color: COLORS.textPrimary,
-    fontSize: 24,
-    lineHeight: 32,
-    fontWeight: "700",
+    fontSize: 25,
+    lineHeight: 33,
+    fontWeight: "800",
     textAlign: "center",
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   compactTitle: {
     fontSize: 20,

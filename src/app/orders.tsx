@@ -1,19 +1,21 @@
 import * as Haptics from "expo-haptics";
 import { Stack, useRouter } from "expo-router";
 import {
-  ArrowLeft,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
   FileText,
   PackageSearch,
   RefreshCw,
   RotateCcw,
   Search,
   Star,
+  WashingMachine,
   X,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -22,8 +24,22 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import AppGlassHeader from "../components/common/AppGlassHeader";
+import LiquidBackdrop from "../components/common/LiquidBackdrop";
+import MainBottomNavigation from "../components/common/MainBottomNavigation";
+import ScalePressable from "../components/common/ScalePressable";
 import { useAuth } from "../features/auth/AuthProvider";
 import { triggerHapticImpact } from "../features/device/deviceAccess";
 import { PICKUP_TIME_SLOTS } from "../features/services/servicesData";
@@ -58,6 +74,61 @@ const STATUS_LABELS: Record<string, string> = {
   cancelled: "Dibatalkan",
 };
 
+// Warna badge per status: antre/baru hangat, diproses biru, selesai hijau, batal merah.
+const getStatusTone = (status: string) => {
+  const s = status.toLowerCase();
+  if (s === "completed" || s.includes("selesai")) {
+    return { bg: COLORS.successSurface, fg: COLORS.success };
+  }
+  if (s === "cancelled" || s.includes("batal")) {
+    return { bg: COLORS.errorSurface, fg: COLORS.error };
+  }
+  if (s === "processing") {
+    return { bg: COLORS.brandBlueSoft, fg: COLORS.brandBlueDark };
+  }
+  if (s === "pickup_scheduled") {
+    return { bg: COLORS.brandOrangeSoft, fg: COLORS.textOnWarm };
+  }
+  return { bg: COLORS.warningSurface, fg: COLORS.textOnWarm };
+};
+
+function OrdersSkeleton() {
+  const pulse = useSharedValue(0.55);
+
+  useEffect(() => {
+    pulse.set(withRepeat(withTiming(1, { duration: 800 }), -1, true));
+  }, [pulse]);
+
+  const animatedStyle = useAnimatedStyle(() => ({ opacity: pulse.get() }));
+
+  return (
+    <Animated.View
+      entering={FadeIn.duration(180)}
+      exiting={FadeOut.duration(160)}
+      style={animatedStyle}
+      accessibilityLabel="Memuat riwayat pesanan"
+    >
+      {[0, 1, 2].map((key) => (
+        <View key={key} style={styles.orderCard}>
+          <View style={styles.skeletonRow}>
+            <View style={styles.skeletonCol}>
+              <View style={[styles.skeletonBlock, { width: 140, height: 14 }]} />
+              <View style={[styles.skeletonBlock, { width: 96, height: 11 }]} />
+            </View>
+            <View
+              style={[styles.skeletonBlock, { width: 72, height: 22, borderRadius: RADIUS.full }]}
+            />
+          </View>
+          <View style={styles.divider} />
+          <View style={[styles.skeletonBlock, { width: 180, height: 16 }]} />
+          <View style={[styles.skeletonBlock, { width: 70, height: 12, marginTop: SPACING.sm }]} />
+          <View style={[styles.skeletonBlock, { width: "100%", height: 40, marginTop: SPACING.base }]} />
+        </View>
+      ))}
+    </Animated.View>
+  );
+}
+
 const formatRupiah = (amount: number) =>
   `Rp ${amount.toLocaleString("id-ID")}`;
 
@@ -70,6 +141,7 @@ const formatDate = (value: string) =>
 
 export default function OrderHistoryScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { session, isLoading: isAuthLoading, signOut } = useAuth();
   const accessToken = session?.access_token;
   const [orders, setOrders] = useState<OrderApiItem[]>([]);
@@ -78,6 +150,27 @@ export default function OrderHistoryScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
+
+  const orderSummaryStats = useMemo(() => {
+    let activeCount = 0;
+    let completedCount = 0;
+    for (const o of orders) {
+      const s = o.status.toLowerCase();
+      if (s === "completed" || s.includes("selesai")) {
+        completedCount += 1;
+      } else if (s !== "cancelled" && !s.includes("batal")) {
+        activeCount += 1;
+      }
+    }
+    return { total: orders.length, active: activeCount, completed: completedCount };
+  }, [orders]);
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -144,54 +237,61 @@ export default function OrderHistoryScreen() {
 
   if (isAuthLoading || isLoading) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <View style={styles.safeArea}>
         <Stack.Screen options={{ headerShown: false }} />
-        <View style={styles.loadingState}>
-          <ActivityIndicator color={COLORS.brandBlueDark} />
-          <Text style={styles.loadingText}>Memuat riwayat pesanan...</Text>
+        <StatusBar style="dark" />
+        <LiquidBackdrop idPrefix="orders-loading" />
+        <AppGlassHeader
+          title="Riwayat Pesanan"
+          subtitle="Memuat daftar cucian..."
+          idPrefix="orders-header-loading"
+        />
+        <View style={styles.content}>
+          <OrdersSkeleton />
         </View>
-      </SafeAreaView>
+        <MainBottomNavigation />
+      </View>
     );
   }
 
   if (!session) return null;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+    <View style={styles.safeArea}>
       <Stack.Screen options={{ headerShown: false }} />
       <StatusBar style="dark" />
+      <LiquidBackdrop scrollY={scrollY} idPrefix="orders" />
 
-      <View style={styles.header}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Kembali"
-          onPress={() => router.back()}
-          style={({ pressed }) => [
-            styles.iconButton,
-            pressed && styles.pressed,
-          ]}
-        >
-          <ArrowLeft size={22} color={COLORS.textPrimary} />
-        </Pressable>
-        <Text style={styles.headerTitle}>Riwayat Pesanan</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Muat ulang riwayat pesanan"
-          onPress={handleRefresh}
-          style={({ pressed }) => [
-            styles.iconButton,
-            pressed && styles.pressed,
-          ]}
-        >
-          <RefreshCw
-            size={20}
-            color={isRefreshing ? COLORS.textDisabled : COLORS.brandBlueDark}
-          />
-        </Pressable>
-      </View>
+      <AppGlassHeader
+        title="Riwayat Pesanan"
+        subtitle={`${orders.length} transaksi tercatat`}
+        scrollY={scrollY}
+        idPrefix="orders-header"
+        rightSlot={
+          <ScalePressable
+            accessibilityRole="button"
+            accessibilityLabel="Muat ulang riwayat pesanan"
+            onPress={handleRefresh}
+            style={styles.iconButton}
+          >
+            <View style={styles.headerActionSurface}>
+              <RefreshCw
+                size={18}
+                color={isRefreshing ? COLORS.textDisabled : COLORS.brandBlueDark}
+              />
+            </View>
+          </ScalePressable>
+        }
+      />
 
-      <ScrollView
-        contentContainerStyle={styles.content}
+      <Animated.ScrollView
+        style={styles.scroll}
+        onScroll={scrollHandler}
+        scrollEventThrottle={16}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: 108 + insets.bottom },
+        ]}
         refreshControl={
           <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
         }
@@ -227,6 +327,31 @@ export default function OrderHistoryScreen() {
 
         {!errorMessage && orders.length > 0 ? (
           <View style={styles.filterSection}>
+            {/* Tinted Summary Strip */}
+            <View style={styles.summaryStrip}>
+              <View style={[styles.summaryTile, styles.summaryTileBlue]}>
+                <View style={styles.summaryIconBlue}>
+                  <ClipboardList size={15} color={COLORS.brandBlueDark} />
+                </View>
+                <Text style={styles.summaryNumber}>{orderSummaryStats.total}</Text>
+                <Text style={styles.summaryCaption}>Total</Text>
+              </View>
+              <View style={[styles.summaryTile, styles.summaryTileWarm]}>
+                <View style={styles.summaryIconWarm}>
+                  <Clock size={15} color={COLORS.textOnWarm} />
+                </View>
+                <Text style={styles.summaryNumber}>{orderSummaryStats.active}</Text>
+                <Text style={styles.summaryCaption}>Diproses</Text>
+              </View>
+              <View style={[styles.summaryTile, styles.summaryTileGreen]}>
+                <View style={styles.summaryIconGreen}>
+                  <CheckCircle2 size={15} color={COLORS.success} />
+                </View>
+                <Text style={styles.summaryNumber}>{orderSummaryStats.completed}</Text>
+                <Text style={styles.summaryCaption}>Selesai</Text>
+              </View>
+            </View>
+
             <View style={styles.searchBar}>
               <Search size={16} color={COLORS.textSecondary} />
               <TextInput
@@ -295,7 +420,7 @@ export default function OrderHistoryScreen() {
           </View>
         ) : null}
 
-        {filteredOrders.map((order) => {
+        {filteredOrders.map((order, idx) => {
           const statusLabel = STATUS_LABELS[order.status] ?? order.status;
           const firstItem = order.items?.[0];
           const itemName =
@@ -307,8 +432,23 @@ export default function OrderHistoryScreen() {
           const total = order.total_price ?? order.total_amount ?? 0;
 
           return (
-            <View key={order.id} style={styles.orderCard}>
+            <Animated.View
+              key={order.id}
+              entering={FadeInDown.delay(Math.min(idx, 6) * 45).duration(280)}
+              style={styles.orderCard}
+            >
               <View style={styles.orderTopRow}>
+                <View
+                  style={[
+                    styles.orderIconTile,
+                    { backgroundColor: getStatusTone(order.status).bg },
+                  ]}
+                >
+                  <WashingMachine
+                    size={18}
+                    color={getStatusTone(order.status).fg}
+                  />
+                </View>
                 <View style={styles.orderIdentity}>
                   <Text style={styles.orderNumber}>
                     {order.order_number ?? `Pesanan #${order.id.slice(0, 8)}`}
@@ -317,8 +457,21 @@ export default function OrderHistoryScreen() {
                     {formatDate(order.created_at)}
                   </Text>
                 </View>
-                <View style={styles.statusBadge}>
-                  <Text style={styles.statusText}>{statusLabel}</Text>
+                <View
+                  style={[
+                    styles.statusBadge,
+                    { backgroundColor: getStatusTone(order.status).bg },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.statusText,
+                      { color: getStatusTone(order.status).fg },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {statusLabel}
+                  </Text>
                 </View>
               </View>
 
@@ -340,11 +493,10 @@ export default function OrderHistoryScreen() {
               </View>
 
               <View style={styles.cardActionsRow}>
-                <Pressable
+                <ScalePressable
                   accessibilityRole="button"
                   accessibilityLabel={`Lacak dan lihat struk pesanan ${order.order_number ?? order.id}`}
                   onPress={() => {
-                    void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
                     const matchedSlot = PICKUP_TIME_SLOTS.find(
                       (slot) => slot.id === order.pickup_slot,
                     );
@@ -366,10 +518,7 @@ export default function OrderHistoryScreen() {
                       },
                     });
                   }}
-                  style={({ pressed }) => [
-                    styles.cardActionTouch,
-                    pressed && styles.pressed,
-                  ]}
+                  style={styles.cardActionTouch}
                 >
                   <View style={[styles.cardActionButton, styles.trackButton]}>
                     <FileText size={15} color={COLORS.brandBlueDark} />
@@ -377,23 +526,19 @@ export default function OrderHistoryScreen() {
                       Lacak & Struk PDF
                     </Text>
                   </View>
-                </Pressable>
+                </ScalePressable>
 
                 {order.status.toLowerCase() === "completed" ? (
-                  <Pressable
+                  <ScalePressable
                     accessibilityRole="button"
                     accessibilityLabel={`Beri ulasan untuk pesanan ${order.order_number ?? order.id}`}
                     onPress={() => {
-                      void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
                       router.push({
                         pathname: "/outlets",
                         params: { tab: "reviews" },
                       } as any);
                     }}
-                    style={({ pressed }) => [
-                      styles.cardActionTouch,
-                      pressed && styles.pressed,
-                    ]}
+                    style={styles.cardActionTouch}
                   >
                     <View style={[styles.cardActionButton, styles.reviewButton]}>
                       <Star size={14} color={COLORS.textOnWarm} />
@@ -401,13 +546,12 @@ export default function OrderHistoryScreen() {
                         Ulasan
                       </Text>
                     </View>
-                  </Pressable>
+                  </ScalePressable>
                 ) : firstItem?.service_id ? (
-                  <Pressable
+                  <ScalePressable
                     accessibilityRole="button"
                     accessibilityLabel={`Pesan lagi layanan ${itemName}`}
                     onPress={() => {
-                      void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
                       router.push({
                         pathname: "/order",
                         params: {
@@ -416,25 +560,24 @@ export default function OrderHistoryScreen() {
                         },
                       });
                     }}
-                    style={({ pressed }) => [
-                      styles.cardActionTouch,
-                      pressed && styles.pressed,
-                    ]}
+                    style={styles.cardActionTouch}
                   >
                     <View style={[styles.cardActionButton, styles.reorderButton]}>
-                      <RotateCcw size={15} color={COLORS.textOnAccent} />
+                      <RotateCcw size={15} color={COLORS.textPrimary} />
                       <Text style={styles.reorderButtonText} numberOfLines={1}>
                         Pesan Lagi
                       </Text>
                     </View>
-                  </Pressable>
+                  </ScalePressable>
                 ) : null}
               </View>
-            </View>
+            </Animated.View>
           );
         })}
-      </ScrollView>
-    </SafeAreaView>
+      </Animated.ScrollView>
+
+      <MainBottomNavigation scrollY={scrollY} />
+    </View>
   );
 }
 
@@ -448,11 +591,111 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.borderDefault,
+    backgroundColor: COLORS.glassSurface,
+    overflow: "hidden",
+  },
+  scroll: { flex: 1 },
+  headerSpecular: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 1.5,
+    backgroundColor: COLORS.glassHighlight,
+  },
+  summaryStrip: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 4,
+  },
+  summaryTile: {
+    flex: 1,
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    borderWidth: 1,
+    gap: 4,
+  },
+  summaryTileBlue: {
+    backgroundColor: "rgba(234, 245, 255, 0.92)",
+    borderColor: "rgba(108, 181, 240, 0.45)",
+  },
+  summaryTileWarm: {
+    backgroundColor: "rgba(255, 244, 229, 0.92)",
+    borderColor: "rgba(247, 206, 154, 0.65)",
+  },
+  summaryTileGreen: {
+    backgroundColor: "rgba(232, 247, 239, 0.92)",
+    borderColor: "rgba(22, 132, 91, 0.28)",
+  },
+  summaryIconBlue: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     backgroundColor: COLORS.surfacePrimary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  summaryIconWarm: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    backgroundColor: COLORS.brandYellow,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  summaryIconGreen: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfacePrimary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  summaryNumber: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: COLORS.textPrimary,
+    fontVariant: ["tabular-nums"],
+  },
+  summaryCaption: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
+  },
+  orderIconTile: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  skeletonRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  skeletonCol: { gap: SPACING.sm },
+  skeletonBlock: {
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.surfaceSecondary,
   },
   iconButton: {
     width: TOUCH_TARGET.min,
     height: TOUCH_TARGET.min,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerActionSurface: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: "rgba(255, 255, 255, 0.78)",
+    borderWidth: 1,
+    borderColor: COLORS.glassBorder,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -524,12 +767,12 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.brandBlue,
   },
   catalogButtonText: {
-    color: COLORS.textOnAccent,
+    color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: "700",
   },
   orderCard: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
     borderRadius: RADIUS.card,
@@ -548,11 +791,13 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   orderDate: {
     color: COLORS.textSecondary,
     fontSize: 12,
     marginTop: SPACING.xs,
+    fontVariant: ["tabular-nums"],
   },
   statusBadge: {
     maxWidth: 150,
@@ -580,6 +825,7 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 13,
     marginTop: SPACING.xs,
+    fontVariant: ["tabular-nums"],
   },
   address: {
     color: COLORS.textSecondary,
@@ -601,6 +847,7 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 16,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   cardActionsRow: {
     flexDirection: "row",
@@ -635,7 +882,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.brandBlue,
   },
   reorderButtonText: {
-    color: COLORS.textOnAccent,
+    color: COLORS.textPrimary,
     fontSize: 13,
     fontWeight: "700",
   },
@@ -656,7 +903,7 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
     borderRadius: RADIUS.input,
@@ -676,7 +923,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
   },
@@ -690,10 +937,10 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   filterChipTextActive: {
-    color: COLORS.textOnAccent,
+    color: COLORS.textPrimary,
   },
   emptyFilterBox: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
     borderRadius: RADIUS.card,

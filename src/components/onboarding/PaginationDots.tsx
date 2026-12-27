@@ -1,4 +1,5 @@
 import { Pressable, StyleSheet, View } from "react-native";
+import Animated, { LinearTransition } from "react-native-reanimated";
 
 import type { OnboardingData } from "../../features/onboarding/onboardingData";
 import { COLORS, TOUCH_TARGET } from "../../theme/tokens";
@@ -31,13 +32,14 @@ export default function PaginationDots({
             onPress={() => onSelectStep?.(index)}
             style={styles.dotTouch}
           >
-            <View
+            <Animated.View
+              layout={LinearTransition.springify().damping(18).stiffness(220)}
               style={[
                 styles.dot,
                 {
                   backgroundColor: isActive
-                    ? COLORS.brandBlue
-                    : COLORS.borderDefault,
+                    ? COLORS.brandBlueDark
+                    : "rgba(15, 23, 42, 0.14)",
                   width: isActive ? 28 : 8,
                 },
               ]}
@@ -55,8 +57,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    gap: 4,
-    marginBottom: 16,
+    gap: 2,
+    marginBottom: 14,
   },
   dotTouch: {
     minHeight: TOUCH_TARGET.min,

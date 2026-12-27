@@ -1,6 +1,6 @@
+import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import {
-  ArrowLeft,
   Banknote,
   Building2,
   Calendar,
@@ -20,6 +20,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -27,7 +28,15 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import AppGlassHeader from "../../components/common/AppGlassHeader";
+import LiquidBackdrop from "../../components/common/LiquidBackdrop";
+import ScalePressable from "../../components/common/ScalePressable";
 
 import {
   DETERGENT_OPTIONS,
@@ -61,6 +70,13 @@ export default function OrderSummaryScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
   const { session, signOut } = useAuth();
   const params = useLocalSearchParams<{
     serviceId?: string;
@@ -492,48 +508,34 @@ export default function OrderSummaryScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+    <View style={styles.safeArea}>
       <StatusBar style="dark" />
+      <LiquidBackdrop scrollY={scrollY} variant="cool" idPrefix="order-summary" />
 
-      {/* Header Ringkasan Pesanan */}
-      <View style={styles.header}>
-        {/* 
-          [MODUL 2 - push() & back()] 
-          Tombol router.back() untuk kembali ke layar Form Jadwal 
-        */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Kembali ke formulir jadwal"
-          onPress={handleBackToForm}
-          style={({ pressed }) => [styles.navTouch, pressed && styles.pressed]}
-        >
-          <View style={styles.iconCircle}>
-            <ArrowLeft size={20} color={COLORS.textPrimary} />
-          </View>
-        </Pressable>
+      <AppGlassHeader
+        title="Ringkasan Pembayaran"
+        subtitle="Langkah 2 dari 2 · Verifikasi & bayar"
+        scrollY={scrollY}
+        idPrefix="order-summary-header"
+        onBackPress={handleBackToForm}
+        backLabel="Kembali ke formulir jadwal"
+        rightSlot={
+          <ScalePressable
+            accessibilityRole="button"
+            accessibilityLabel="Batalkan pesanan dan tutup checkout"
+            onPress={handleDismissOrder}
+            style={styles.navTouch}
+          >
+            <View style={styles.iconCircle}>
+              <X size={20} color={COLORS.textPrimary} />
+            </View>
+          </ScalePressable>
+        }
+      />
 
-        <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>Ringkasan Pembayaran</Text>
-          <Text style={styles.headerSubtitle}>Langkah 2 dari 2: Verifikasi & Bayar</Text>
-        </View>
-
-        {/* 
-          [MODUL 2 - Fungsi Router Lain] 
-          Tombol router.dismiss() untuk membatalkan pesanan
-        */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Batalkan pesanan dan tutup checkout"
-          onPress={handleDismissOrder}
-          style={({ pressed }) => [styles.navTouch, pressed && styles.pressed]}
-        >
-          <View style={styles.iconCircle}>
-            <X size={20} color={COLORS.textPrimary} />
-          </View>
-        </Pressable>
-      </View>
-
-      <ScrollView
+      <Animated.ScrollView
+        onScroll={scrollHandler}
+        scrollEventThrottle={16}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: 110 + insets.bottom },
@@ -676,7 +678,7 @@ export default function OrderSummaryScreen() {
         <View style={styles.card}>
           <View style={styles.methodHeader}>
             <CreditCard size={18} color={COLORS.brandBlue} />
-            <Text style={styles.cardHeaderTitle}>Metode Bayar (useState)</Text>
+            <Text style={styles.cardHeaderTitle}>Metode Pembayaran</Text>
           </View>
           <Text style={styles.methodSubtitle}>
             Pilih metode transaksi yang paling mudah bagi Anda:
@@ -873,7 +875,7 @@ export default function OrderSummaryScreen() {
         */}
         <View style={styles.card}>
           <Text style={styles.cardHeaderTitle}>
-            Rincian Pembayaran (useEffect)
+            Rincian Pembayaran
           </Text>
 
           <View style={styles.detailRow}>
@@ -935,14 +937,17 @@ export default function OrderSummaryScreen() {
             Garansi cuci ulang gratis jika pakaian tidak wangi atau kurang bersih.
           </Text>
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
 
       {/* 
-        Bottom Action:
+        Bottom Action (Liquid Glass):
         [MODUL 2 - push() & back()]
         Tombol untuk konfirmasi pesanan dan router.push() ke Tracking Cucian
       */}
-      <View
+      <BlurView
+        intensity={Platform.OS === "ios" ? 55 : 80}
+        tint="light"
+        experimentalBlurMethod="dimezisBlurView"
         style={[
           styles.bottomBar,
           { paddingBottom: Math.max(insets.bottom, 12) },
@@ -983,16 +988,14 @@ export default function OrderSummaryScreen() {
           </Text>
         </View>
 
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel="Konfirmasi dan bayar sekarang"
           accessibilityState={{ disabled: isPayDisabled }}
+          haptic="medium"
           onPress={handleConfirmAndPay}
           disabled={isPayDisabled}
-          style={({ pressed }) => [
-            styles.payTouch,
-            pressed && !isPayDisabled && styles.pressed,
-          ]}
+          style={styles.payTouch}
         >
           <View
             style={[
@@ -1000,13 +1003,16 @@ export default function OrderSummaryScreen() {
               isPayDisabled && styles.paySurfaceDisabled,
             ]}
           >
+            {isSubmitting ? (
+              <ActivityIndicator size="small" color={COLORS.textPrimary} />
+            ) : null}
             <Text style={styles.payText}>
               {isSubmitting ? "Mengirim pesanan..." : "Konfirmasi Pesanan"}
             </Text>
           </View>
-        </Pressable>
-      </View>
-    </SafeAreaView>
+        </ScalePressable>
+      </BlurView>
+    </View>
   );
 }
 
@@ -1109,9 +1115,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 10,
     paddingBottom: 14,
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.glassSurface,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderDefault,
+    borderBottomColor: COLORS.glassBorder,
+    overflow: "hidden",
+  },
+  headerSpecular: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 1.5,
+    backgroundColor: COLORS.glassHighlight,
   },
   headerCenter: {
     flex: 1,
@@ -1146,12 +1161,12 @@ const styles = StyleSheet.create({
     gap: SPACING.base,
   },
   card: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: SPACING.base,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
-    ...SHADOWS.subtle,
+    ...SHADOWS.card,
   },
   cardHeaderTitle: {
     fontSize: 15,
@@ -1173,11 +1188,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textPrimary,
     fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   detailValueBold: {
     fontSize: 14,
     color: COLORS.brandBlueDark,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   labelWithIcon: {
     flexDirection: "row",
@@ -1409,6 +1426,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "800",
     color: COLORS.brandBlueDark,
+    fontVariant: ["tabular-nums"],
   },
   guaranteeBox: {
     flexDirection: "row",
@@ -1437,9 +1455,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 20,
     paddingTop: 12,
-    backgroundColor: COLORS.surfacePrimary,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderDefault,
+    backgroundColor: COLORS.glassSurface,
+    borderTopWidth: 1.2,
+    borderTopColor: COLORS.glassBorder,
+    overflow: "hidden",
     ...SHADOWS.card,
   },
   bottomBarLeft: {
@@ -1474,6 +1493,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     color: COLORS.brandBlueDark,
     marginTop: 2,
+    fontVariant: ["tabular-nums"],
   },
   payTouch: {
     minHeight: TOUCH_TARGET.min,
@@ -1482,8 +1502,10 @@ const styles = StyleSheet.create({
   paySurface: {
     minHeight: TOUCH_TARGET.min,
     paddingHorizontal: 22,
-    backgroundColor: COLORS.brandBlueDark,
+    backgroundColor: COLORS.brandBlue,
     borderRadius: RADIUS.button,
+    flexDirection: "row",
+    gap: 8,
     alignItems: "center",
     justifyContent: "center",
     shadowColor: COLORS.brandBlueDark,
@@ -1498,7 +1520,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0,
   },
   payText: {
-    color: "#FFFFFF",
+    color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: "700",
   },

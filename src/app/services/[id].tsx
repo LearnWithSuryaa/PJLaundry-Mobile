@@ -1,3 +1,4 @@
+import { BlurView } from "expo-blur";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import {
   ArrowLeft,
@@ -12,16 +13,24 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import {
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
 import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
+
+import AppGlassHeader from "../../components/common/AppGlassHeader";
+import LiquidBackdrop from "../../components/common/LiquidBackdrop";
+import ScalePressable from "../../components/common/ScalePressable";
 
 import {
   formatRupiah,
@@ -35,6 +44,13 @@ type SpeedOption = "regular" | "express";
 export default function ServiceDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
 
   // 4. useLocalSearchParams<{ id: string }>() untuk menangkap ID paket laundry
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -182,37 +198,28 @@ export default function ServiceDetailScreen() {
   const ServiceIcon = service.icon;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["left", "right", "bottom"]}>
-      {/* 5. Mengonfigurasi Stack.Screen name="services/[id]" options={{ title: "Detail Layanan" }} */}
-      <Stack.Screen
-        options={{
-          title: "Detail Layanan",
-          headerShown: true,
-          headerStyle: { backgroundColor: COLORS.surfacePrimary },
-          headerTintColor: COLORS.textPrimary,
-          headerTitleStyle: { fontWeight: "700", fontSize: 17 },
-          headerShadowVisible: false,
-          headerLeft: () => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Kembali ke katalog layanan"
-              onPress={() => router.back()}
-              style={({ pressed }) => [
-                styles.headerBackTouch,
-                pressed && styles.pressed,
-              ]}
-            >
-              <View style={styles.headerBackSurface}>
-                <ArrowLeft size={18} color={COLORS.textPrimary} />
-              </View>
-            </Pressable>
-          ),
-        }}
-      />
+    <View style={styles.safeArea}>
+      <Stack.Screen options={{ headerShown: false }} />
       <StatusBar style="dark" />
 
       <View style={styles.container}>
-        <ScrollView
+        <LiquidBackdrop scrollY={scrollY} idPrefix="service-detail" />
+        <AppGlassHeader
+          title="Detail Layanan"
+          subtitle={service.name}
+          scrollY={scrollY}
+          idPrefix="detail-header"
+          onBackPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace("/services");
+            }
+          }}
+        />
+        <Animated.ScrollView
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
           contentContainerStyle={[
             styles.scrollContent,
             { paddingBottom: 130 + insets.bottom },
@@ -542,10 +549,13 @@ export default function ServiceDetailScreen() {
               </View>
             </View>
           )}
-        </ScrollView>
+        </Animated.ScrollView>
 
-        {/* Bottom Bar: Total & Pesan Sekarang */}
-        <View
+        {/* Bottom Bar Liquid Glass: Total & Pesan Sekarang */}
+        <BlurView
+          intensity={Platform.OS === "ios" ? 55 : 80}
+          tint="light"
+          experimentalBlurMethod="dimezisBlurView"
           style={[
             styles.bottomStickyBar,
             { paddingBottom: Math.max(insets.bottom, 12) },
@@ -561,9 +571,10 @@ export default function ServiceDetailScreen() {
               </Text>
             </View>
 
-            <Pressable
+            <ScalePressable
               accessibilityRole="button"
               accessibilityLabel={`Pesan layanan sekarang, total ${formatRupiah(estimatedTotal)}`}
+              haptic="medium"
               onPress={() =>
                 router.push({
                   pathname: "/order",
@@ -574,20 +585,17 @@ export default function ServiceDetailScreen() {
                   },
                 })
               }
-              style={({ pressed }) => [
-                styles.orderButtonTouch,
-                pressed && styles.pressed,
-              ]}
+              style={styles.orderButtonTouch}
             >
               <View style={styles.orderButtonSurface}>
                 <Text style={styles.orderButtonText}>Pesan Sekarang</Text>
               </View>
-            </Pressable>
+            </ScalePressable>
           </View>
-        </View>
+        </BlurView>
       </View>
 
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -622,12 +630,12 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderDefault,
   },
   heroCard: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: 18,
-    borderWidth: 1,
-    borderColor: COLORS.borderDefault,
-    ...SHADOWS.subtle,
+    borderWidth: 1.2,
+    borderColor: COLORS.glassBorder,
+    ...SHADOWS.card,
   },
   heroTopRow: {
     flexDirection: "row",
@@ -694,6 +702,7 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: "700",
     letterSpacing: -0.3,
+    fontVariant: ["tabular-nums"],
   },
   priceUnit: {
     color: COLORS.textSecondary,
@@ -716,12 +725,12 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   sectionCard: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: 16,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
-    ...SHADOWS.subtle,
+    ...SHADOWS.card,
   },
   sectionTitle: {
     color: COLORS.textPrimary,
@@ -972,6 +981,7 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 12,
     marginTop: 2,
+    fontVariant: ["tabular-nums"],
   },
   viewBadge: {
     backgroundColor: COLORS.brandBlueSoft,
@@ -989,11 +999,12 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: COLORS.surfacePrimary,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderDefault,
+    backgroundColor: COLORS.glassSurface,
+    borderTopWidth: 1.2,
+    borderTopColor: COLORS.glassBorder,
     paddingTop: 12,
     paddingHorizontal: 20,
+    overflow: "hidden",
     ...SHADOWS.card,
   },
   bottomBarContent: {
@@ -1014,9 +1025,10 @@ const styles = StyleSheet.create({
   bottomTotal: {
     color: COLORS.brandBlueDark,
     fontSize: 20,
-    fontWeight: "700",
+    fontWeight: "800",
     letterSpacing: -0.3,
     marginTop: 1,
+    fontVariant: ["tabular-nums"],
   },
   orderButtonTouch: {
     minHeight: TOUCH_TARGET.min,
@@ -1036,7 +1048,7 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   orderButtonText: {
-    color: COLORS.textOnAccent,
+    color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: "700",
   },

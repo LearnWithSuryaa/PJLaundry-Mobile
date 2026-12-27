@@ -1,3 +1,4 @@
+import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -21,16 +22,21 @@ import {
   Alert,
   AppState,
   BackHandler,
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import Animated, {
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import AppGlassHeader from "../../components/common/AppGlassHeader";
+import LiquidBackdrop from "../../components/common/LiquidBackdrop";
+import ScalePressable from "../../components/common/ScalePressable";
 
 import { useAuth } from "../../features/auth/AuthProvider";
 import {
@@ -59,6 +65,24 @@ import {
   SPACING,
   TOUCH_TARGET,
 } from "../../theme/tokens";
+
+// Selaras dengan getStatusTone di orders.tsx
+const getStatusTone = (status: string) => {
+  const s = status.toLowerCase();
+  if (s === "completed" || s.includes("selesai")) {
+    return { bg: COLORS.successSurface, fg: COLORS.success, border: COLORS.success };
+  }
+  if (s === "cancelled" || s.includes("batal")) {
+    return { bg: COLORS.errorSurface, fg: COLORS.error, border: COLORS.error };
+  }
+  if (s === "processing") {
+    return { bg: COLORS.brandBlueSoft, fg: COLORS.brandBlueDark, border: COLORS.brandBlue };
+  }
+  if (s === "pickup_scheduled") {
+    return { bg: COLORS.brandOrangeSoft, fg: COLORS.textOnWarm, border: COLORS.brandOrange };
+  }
+  return { bg: COLORS.warningSurface, fg: COLORS.textOnWarm, border: COLORS.brandYellow };
+};
 
 const TRACKING_STEPS = [
   {
@@ -102,6 +126,13 @@ export default function OrderTrackingScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
   const { session } = useAuth();
   const params = useLocalSearchParams<{
     orderNumber?: string;
@@ -325,6 +356,9 @@ export default function OrderTrackingScreen() {
 
   const currentStep = TRACKING_STEPS[currentStepIndex];
   const isAllCompleted = currentStepIndex === TRACKING_STEPS.length - 1;
+  const activeStatusTone = getStatusTone(
+    isCancelled ? "cancelled" : effectiveStatus ?? currentStep.statusKey,
+  );
 
   const [isPrinting, setIsPrinting] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
@@ -414,38 +448,33 @@ export default function OrderTrackingScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+    <View style={styles.safeArea}>
       <StatusBar style="dark" />
+      <LiquidBackdrop scrollY={scrollY} idPrefix="order-tracking" />
 
-      {/* Header Pemantauan Status Cuci */}
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.headerTitle}>Pemantauan Status Cuci</Text>
-          <Text style={styles.headerSubtitle}>
-            No. Ref: {params.orderNumber || "Belum tersedia"}
-          </Text>
-        </View>
+      <AppGlassHeader
+        title="Pemantauan Status Cuci"
+        subtitle={`No. Ref: ${params.orderNumber || "Belum tersedia"}`}
+        align="left"
+        scrollY={scrollY}
+        idPrefix="order-tracking-header"
+        rightSlot={
+          <ScalePressable
+            accessibilityRole="button"
+            accessibilityLabel="Tutup pelacakan pesanan dan kembali ke katalog"
+            onPress={handleFinishAndClose}
+            style={styles.headerTouch}
+          >
+            <View style={styles.homeIconSurface}>
+              <Home size={18} color={COLORS.brandBlueDark} />
+            </View>
+          </ScalePressable>
+        }
+      />
 
-        {/* 
-          [MODUL 2 - Fungsi Router Lain]
-          Tombol router.dismiss() di header
-        */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Tutup pelacakan pesanan dan kembali ke katalog"
-          onPress={handleFinishAndClose}
-          style={({ pressed }) => [
-            styles.headerTouch,
-            pressed && styles.pressed,
-          ]}
-        >
-          <View style={styles.homeIconSurface}>
-            <Home size={18} color={COLORS.brandBlueDark} />
-          </View>
-        </Pressable>
-      </View>
-
-      <ScrollView
+      <Animated.ScrollView
+        onScroll={scrollHandler}
+        scrollEventThrottle={16}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: 110 + insets.bottom },
@@ -454,26 +483,26 @@ export default function OrderTrackingScreen() {
       >
         {/* Live Status Hero Card */}
         <View
-          style={[styles.heroCard, isCancelled && styles.heroCardCancelled]}
+          style={[
+            styles.heroCard,
+            { borderColor: activeStatusTone.border },
+          ]}
         >
           <View style={styles.heroTopRow}>
             <View
               style={[
                 styles.statusBadge,
-                isCancelled && styles.statusBadgeCancelled,
+                { backgroundColor: activeStatusTone.bg },
               ]}
             >
               <CheckCircle2
                 size={16}
-                color={isCancelled ? COLORS.error : COLORS.success}
+                color={activeStatusTone.fg}
               />
               <Text
                 style={[
                   styles.statusBadgeText,
-                  isAllCompleted &&
-                    !isCancelled &&
-                    styles.statusBadgeTextCompleted,
-                  isCancelled && styles.statusBadgeTextCancelled,
+                  { color: activeStatusTone.fg },
                 ]}
               >
                 {isCancelled ? "Pesanan Dibatalkan" : currentStep.badgeText}
@@ -504,6 +533,11 @@ export default function OrderTrackingScreen() {
                 styles.progressBarFill,
                 {
                   width: `${((currentStepIndex + 1) / TRACKING_STEPS.length) * 100}%`,
+                  backgroundColor: isCancelled
+                    ? COLORS.error
+                    : isAllCompleted
+                      ? COLORS.success
+                      : activeStatusTone.border,
                 },
               ]}
             />
@@ -525,7 +559,10 @@ export default function OrderTrackingScreen() {
                 accessibilityLabel="Perbarui status pesanan dari server"
                 disabled={isRefreshingStatus}
                 onPress={handleRefreshStatus}
-                style={({ pressed }) => [pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.refreshTouch,
+                  pressed && styles.pressed,
+                ]}
               >
                 <View style={styles.refreshStatusButton}>
                   {isRefreshingStatus ? (
@@ -549,6 +586,7 @@ export default function OrderTrackingScreen() {
               const isPassed = currentStepIndex > idx;
               const isCurrent = currentStepIndex === idx;
               const StepIcon = step.icon;
+              const stepTone = getStatusTone(step.statusKey);
 
               return (
                 <View key={step.statusKey} style={styles.timelineItem}>
@@ -558,7 +596,10 @@ export default function OrderTrackingScreen() {
                       style={[
                         styles.timelineNode,
                         isPassed && styles.timelineNodePassed,
-                        isCurrent && styles.timelineNodeCurrent,
+                        isCurrent && {
+                          backgroundColor: stepTone.bg,
+                          borderColor: stepTone.border,
+                        },
                       ]}
                     >
                       {isPassed ? (
@@ -568,7 +609,7 @@ export default function OrderTrackingScreen() {
                           size={14}
                           color={
                             isCurrent
-                              ? COLORS.brandBlueDark
+                              ? stepTone.fg
                               : COLORS.textDisabled
                           }
                         />
@@ -790,24 +831,28 @@ export default function OrderTrackingScreen() {
             </Pressable>
           ) : null}
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
 
       {/* 
-        Bottom Action:
+        Bottom Action (Liquid Glass):
         [MODUL 2 - Fungsi Router Lain]
         Tombol router.dismiss() untuk kembali ke katalog layanan
       */}
-      <View
+      <BlurView
+        intensity={Platform.OS === "ios" ? 55 : 80}
+        tint="light"
+        experimentalBlurMethod="dimezisBlurView"
         style={[
           styles.bottomBar,
           { paddingBottom: Math.max(insets.bottom, 12) },
         ]}
       >
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel="Selesai dan kembali ke katalog layanan"
+          haptic="medium"
           onPress={handleFinishAndClose}
-          style={({ pressed }) => [styles.fullTouch, pressed && styles.pressed]}
+          style={styles.fullTouch}
         >
           <View style={styles.buttonSurface}>
             <Text style={styles.buttonText}>
@@ -816,9 +861,9 @@ export default function OrderTrackingScreen() {
                 : "Tutup Pemantauan"}
             </Text>
           </View>
-        </Pressable>
-      </View>
-    </SafeAreaView>
+        </ScalePressable>
+      </BlurView>
+    </View>
   );
 }
 
@@ -834,9 +879,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 10,
     paddingBottom: 14,
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.glassSurface,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderDefault,
+    borderBottomColor: COLORS.glassBorder,
+    overflow: "hidden",
+  },
+  headerSpecular: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 1.5,
+    backgroundColor: COLORS.glassHighlight,
   },
   headerTitle: {
     fontSize: 17,
@@ -847,6 +901,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.textSecondary,
     marginTop: 2,
+    fontVariant: ["tabular-nums"],
   },
   headerTouch: {
     minWidth: TOUCH_TARGET.min,
@@ -867,10 +922,10 @@ const styles = StyleSheet.create({
     gap: SPACING.base,
   },
   heroCard: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: SPACING.base,
-    borderWidth: 1,
+    borderWidth: 1.4,
     borderColor: COLORS.brandBlue,
     ...SHADOWS.card,
   },
@@ -914,6 +969,7 @@ const styles = StyleSheet.create({
   timerBadgeText: {
     fontSize: 12,
     color: COLORS.textSecondary,
+    fontVariant: ["tabular-nums"],
   },
   heroStepTitle: {
     fontSize: 18,
@@ -950,6 +1006,10 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: COLORS.textPrimary,
   },
+  refreshTouch: {
+    minHeight: TOUCH_TARGET.min,
+    justifyContent: "center",
+  },
   refreshStatusButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -967,12 +1027,12 @@ const styles = StyleSheet.create({
     color: COLORS.brandBlueDark,
   },
   card: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: SPACING.base,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
-    ...SHADOWS.subtle,
+    ...SHADOWS.card,
   },
   cardSectionTitle: {
     fontSize: 15,
@@ -1056,11 +1116,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textPrimary,
     fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   infoValBold: {
     fontSize: 14,
     color: COLORS.brandBlueDark,
     fontWeight: "800",
+    fontVariant: ["tabular-nums"],
   },
   receiptSubtitle: {
     fontSize: 12,
@@ -1131,9 +1193,10 @@ const styles = StyleSheet.create({
     right: 0,
     paddingHorizontal: 20,
     paddingTop: 12,
-    backgroundColor: COLORS.surfacePrimary,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderDefault,
+    backgroundColor: COLORS.glassSurface,
+    borderTopWidth: 1.2,
+    borderTopColor: COLORS.glassBorder,
+    overflow: "hidden",
     ...SHADOWS.card,
   },
   fullTouch: {
@@ -1165,7 +1228,7 @@ const styles = StyleSheet.create({
   },
   buttonSurface: {
     minHeight: TOUCH_TARGET.min,
-    backgroundColor: COLORS.brandBlueDark,
+    backgroundColor: COLORS.brandBlue,
     borderRadius: RADIUS.button,
     alignItems: "center",
     justifyContent: "center",
@@ -1176,7 +1239,7 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   buttonText: {
-    color: "#FFFFFF",
+    color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: "700",
   },

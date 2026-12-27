@@ -10,6 +10,7 @@ import { useEffect, useRef } from "react";
 import { Platform } from "react-native";
 
 import { AuthProvider, useAuth } from "../features/auth/AuthProvider";
+import { appendNotificationHistory } from "../features/device/notificationHistory";
 import { registerForRemotePush } from "../features/device/notifications";
 import { unregisterPushToken } from "../features/services/servicesApi";
 import "../global.css";
@@ -35,30 +36,59 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <RouteGuard />
-      <Stack>
-        <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="auth" options={{ headerShown: false }} />
-        <Stack.Screen name="profile" options={{ headerShown: false }} />
-        <Stack.Screen name="orders" options={{ headerShown: false }} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: COLORS.bgPrimary },
+        }}
+      >
         <Stack.Screen
-          name="notification-reminder"
-          options={{ headerShown: false }}
+          name="index"
+          options={{ headerShown: false, animation: "fade", animationDuration: 220 }}
         />
-        <Stack.Screen name="outlets/index" options={{ headerShown: false }} />
         <Stack.Screen
-          name="order"
-          options={{ headerShown: false, presentation: "modal" }}
+          name="auth"
+          options={{ headerShown: false, animation: "fade", animationDuration: 220 }}
         />
-        <Stack.Screen name="services/index" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="services/index"
+          options={{ headerShown: false, animation: "fade", animationDuration: 180 }}
+        />
+        <Stack.Screen
+          name="orders"
+          options={{ headerShown: false, animation: "fade", animationDuration: 180 }}
+        />
+        <Stack.Screen
+          name="outlets/index"
+          options={{ headerShown: false, animation: "fade", animationDuration: 180 }}
+        />
+        <Stack.Screen
+          name="profile"
+          options={{ headerShown: false, animation: "fade", animationDuration: 180 }}
+        />
         <Stack.Screen
           name="services/[id]"
           options={{
-            title: "Detail Layanan",
-            headerShown: true,
-            headerStyle: { backgroundColor: COLORS.surfacePrimary },
-            headerTintColor: COLORS.textPrimary,
-            headerTitleStyle: { fontWeight: "700" },
-            headerShadowVisible: false,
+            headerShown: false,
+            animation: "slide_from_right",
+            animationDuration: 280,
+          }}
+        />
+        <Stack.Screen
+          name="notification-reminder"
+          options={{
+            headerShown: false,
+            animation: "slide_from_right",
+            animationDuration: 280,
+          }}
+        />
+        <Stack.Screen
+          name="order"
+          options={{
+            headerShown: false,
+            presentation: "modal",
+            animation: "slide_from_bottom",
+            animationDuration: 300,
           }}
         />
       </Stack>
@@ -122,6 +152,24 @@ function RouteGuard() {
 
     const receivedSubscription = Notifications.addNotificationReceivedListener(
       (notification) => {
+        const content = notification.request.content;
+        const data = (content.data ?? {}) as {
+          screen?: string;
+          orderNumber?: string;
+          orderId?: string;
+          status?: string;
+        };
+        void appendNotificationHistory({
+          id: notification.request.identifier,
+          title: content.title ?? "Pembaruan PJLaundry",
+          body: content.body ?? "",
+          orderNumber:
+            typeof data.orderNumber === "string" ? data.orderNumber : undefined,
+          orderId: typeof data.orderId === "string" ? data.orderId : undefined,
+          status: typeof data.status === "string" ? data.status : undefined,
+          screen: typeof data.screen === "string" ? data.screen : undefined,
+        }).catch(() => undefined);
+
         if (__DEV__) {
           console.log(
             "Notifikasi diterima di foreground:",

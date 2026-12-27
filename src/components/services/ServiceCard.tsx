@@ -1,13 +1,21 @@
 import { Image } from "expo-image";
-import { Check, ChevronRight, Clock, Minus, Plus } from "lucide-react-native";
+import * as Haptics from "expo-haptics";
+import { ArrowRight, Check, ChevronRight, Clock, Minus, Plus } from "lucide-react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import Animated, {
+  FadeInDown,
+  FadeOutUp,
+  LinearTransition,
+} from "react-native-reanimated";
 
+import { triggerHapticImpact } from "../../features/device/deviceAccess";
 import type {
   LaundryService,
   ServiceCategory,
 } from "../../features/services/servicesData";
 import { formatRupiah } from "../../features/services/servicesData";
-import { COLORS, RADIUS, SHADOWS } from "../../theme/tokens";
+import { COLORS, RADIUS, SHADOWS, TOUCH_TARGET } from "../../theme/tokens";
+import ScalePressable from "../common/ScalePressable";
 
 const CATEGORY_IMAGES: Record<Exclude<ServiceCategory, "all">, number> = {
   kiloan: require("../../../assets/images/service-kiloan.png"),
@@ -26,6 +34,7 @@ type ServiceCardProps = {
   onDecreaseQuantity: () => void;
   onIncreaseQuantity: () => void;
   onViewDetail?: (service: LaundryService) => void;
+  onOrderPress?: (service: LaundryService) => void;
 };
 
 export default function ServiceCard({
@@ -37,13 +46,15 @@ export default function ServiceCard({
   onDecreaseQuantity,
   onIncreaseQuantity,
   onViewDetail,
+  onOrderPress,
 }: ServiceCardProps) {
   const thumbnailSource =
     CATEGORY_IMAGES[service.category] ?? CATEGORY_IMAGES.kiloan;
 
   return (
-    // Wrapper luar: border + shadow (tanpa overflow hidden agar shadow tampil di iOS)
-    <View
+    // Wrapper luar: border + shadow + animasi accordion expand/collapse halus
+    <Animated.View
+      layout={LinearTransition.springify().damping(18).stiffness(200)}
       style={[
         styles.cardContainer,
         isSelected
@@ -165,95 +176,122 @@ export default function ServiceCard({
           )}
         </View>
 
-        {/* Footer saat dipilih */}
+        {/* Footer saat dipilih: animasi expand/collapse halus */}
         {isSelected && (
-          <View style={styles.selectedFooter}>
-            <View style={styles.selectedPriceInfo}>
-              <Text style={styles.footerLabel}>
-                Subtotal · {quantity} {service.unit}
-              </Text>
-              <Text style={styles.subtotalHighlight}>
-                {formatRupiah(service.price * quantity)}
-              </Text>
-              {quantity >= service.maxOrder ? (
-                <Text style={styles.maxOrderHint}>
-                  Maksimal {service.maxOrder} {service.unit}
+          <Animated.View
+            entering={FadeInDown.duration(200)}
+            exiting={FadeOutUp.duration(140)}
+            style={styles.selectedFooterWrap}
+          >
+            <View style={styles.selectedFooter}>
+              <View style={styles.selectedPriceInfo}>
+                <Text style={styles.footerLabel}>
+                  Subtotal · {quantity} {service.unit}
                 </Text>
-              ) : quantity === service.minOrder && service.minOrder > 1 ? (
-                <Text style={styles.minOrderHint}>
-                  Min. {service.minOrder} {service.unit}
+                <Text style={styles.subtotalHighlight}>
+                  {formatRupiah(service.price * quantity)}
                 </Text>
-              ) : null}
-            </View>
-
-            <View style={styles.stepperContainer}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Kurangi jumlah ${service.unit}`}
-                onPress={onDecreaseQuantity}
-                disabled={quantity <= service.minOrder}
-                style={({ pressed }) => [
-                  styles.stepperTouchTarget,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.stepperButtonSurface,
-                    quantity <= service.minOrder &&
-                      styles.stepperButtonDisabled,
-                  ]}
-                >
-                  <Minus
-                    size={15}
-                    color={
-                      quantity <= service.minOrder
-                        ? COLORS.textDisabled
-                        : COLORS.textPrimary
-                    }
-                    strokeWidth={2.2}
-                  />
-                </View>
-              </Pressable>
-
-              <View style={styles.stepperDisplay}>
-                <Text style={styles.stepperNumber}>{quantity}</Text>
-                <Text style={styles.stepperUnit}>{service.unit}</Text>
+                {quantity >= service.maxOrder ? (
+                  <Text style={styles.maxOrderHint}>
+                    Maksimal {service.maxOrder} {service.unit}
+                  </Text>
+                ) : quantity === service.minOrder && service.minOrder > 1 ? (
+                  <Text style={styles.minOrderHint}>
+                    Min. {service.minOrder} {service.unit}
+                  </Text>
+                ) : null}
               </View>
 
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Tambah jumlah ${service.unit}`}
-                onPress={onIncreaseQuantity}
-                disabled={quantity >= service.maxOrder}
-                style={({ pressed }) => [
-                  styles.stepperTouchTarget,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.stepperButtonSurface,
-                    quantity >= service.maxOrder &&
-                      styles.stepperButtonDisabled,
+              <View style={styles.stepperContainer}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Kurangi jumlah ${service.unit}`}
+                  onPress={() => {
+                    void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+                    onDecreaseQuantity();
+                  }}
+                  disabled={quantity <= service.minOrder}
+                  style={({ pressed }) => [
+                    styles.stepperTouchTarget,
+                    pressed && styles.pressed,
                   ]}
                 >
-                  <Plus
-                    size={15}
-                    color={
-                      quantity >= service.maxOrder
-                        ? COLORS.textDisabled
-                        : COLORS.brandBlueDark
-                    }
-                    strokeWidth={2.2}
-                  />
+                  <View
+                    style={[
+                      styles.stepperButtonSurface,
+                      quantity <= service.minOrder &&
+                        styles.stepperButtonDisabled,
+                    ]}
+                  >
+                    <Minus
+                      size={15}
+                      color={
+                        quantity <= service.minOrder
+                          ? COLORS.textDisabled
+                          : COLORS.textPrimary
+                      }
+                      strokeWidth={2.2}
+                    />
+                  </View>
+                </Pressable>
+
+                <View style={styles.stepperDisplay}>
+                  <Text style={styles.stepperNumber}>{quantity}</Text>
+                  <Text style={styles.stepperUnit}>{service.unit}</Text>
                 </View>
-              </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Tambah jumlah ${service.unit}`}
+                  onPress={() => {
+                    void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+                    onIncreaseQuantity();
+                  }}
+                  disabled={quantity >= service.maxOrder}
+                  style={({ pressed }) => [
+                    styles.stepperTouchTarget,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.stepperButtonSurface,
+                      quantity >= service.maxOrder &&
+                        styles.stepperButtonDisabled,
+                    ]}
+                  >
+                    <Plus
+                      size={15}
+                      color={
+                        quantity >= service.maxOrder
+                          ? COLORS.textDisabled
+                          : COLORS.brandBlueDark
+                      }
+                      strokeWidth={2.2}
+                    />
+                  </View>
+                </Pressable>
+              </View>
             </View>
-          </View>
+
+            {onOrderPress ? (
+              <ScalePressable
+                accessibilityRole="button"
+                accessibilityLabel={`Lanjut pemesanan ${service.name}, subtotal ${formatRupiah(service.price * quantity)}`}
+                haptic="medium"
+                onPress={() => onOrderPress(service)}
+                style={styles.orderCtaTouch}
+              >
+                <View style={styles.orderCtaButton}>
+                  <Text style={styles.orderCtaText}>Lanjut Pemesanan</Text>
+                  <ArrowRight size={16} color={COLORS.textPrimary} />
+                </View>
+              </ScalePressable>
+            ) : null}
+          </Animated.View>
         )}
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -261,7 +299,7 @@ const styles = StyleSheet.create({
   cardContainer: {
     width: "100%",
     borderRadius: RADIUS.card,
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderWidth: BORDER_WIDTH, // sama untuk selected/unselected -> tanpa layout shift
   },
   cardContainerUnselected: {
@@ -453,15 +491,37 @@ const styles = StyleSheet.create({
     borderWidth: 0,
     backgroundColor: COLORS.brandBlue,
   },
+  selectedFooterWrap: {
+    backgroundColor: COLORS.brandBlueSoft,
+    borderTopWidth: 1,
+    borderTopColor: "#D6E9FA",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
+  },
   selectedFooter: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    backgroundColor: COLORS.brandBlueSoft,
-    borderTopWidth: 1,
-    borderTopColor: "#D6E9FA",
+  },
+  orderCtaTouch: {
+    minHeight: TOUCH_TARGET.min,
+    justifyContent: "center",
+  },
+  orderCtaButton: {
+    minHeight: TOUCH_TARGET.min,
+    borderRadius: RADIUS.button,
+    backgroundColor: COLORS.brandBlue,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  orderCtaText: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: "700",
   },
   selectedPriceInfo: {
     flex: 1,
@@ -478,6 +538,7 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: "700",
     marginTop: 1,
+    fontVariant: ["tabular-nums"],
   },
   minOrderHint: {
     color: COLORS.textSecondary,
@@ -530,6 +591,7 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   stepperUnit: {
     color: COLORS.textSecondary,

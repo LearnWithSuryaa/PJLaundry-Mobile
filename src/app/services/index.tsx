@@ -1,5 +1,6 @@
 import { Stack, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { PackageSearch, Tag } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Pressable,
@@ -9,12 +10,21 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import ServiceBottomBar from "../../components/services/ServiceBottomBar";
+import LiquidBackdrop from "../../components/common/LiquidBackdrop";
+import MainBottomNavigation from "../../components/common/MainBottomNavigation";
+import ScalePressable from "../../components/common/ScalePressable";
 import ServiceCard from "../../components/services/ServiceCard";
 import ServiceHeader from "../../components/services/ServiceHeader";
 import ServiceSearchFilter from "../../components/services/ServiceSearchFilter";
@@ -36,11 +46,48 @@ import {
   TOUCH_TARGET,
 } from "../../theme/tokens";
 
+function CatalogSkeleton() {
+  const pulse = useSharedValue(0.5);
+
+  useEffect(() => {
+    pulse.set(withRepeat(withTiming(1, { duration: 820 }), -1, true));
+  }, [pulse]);
+
+  const animStyle = useAnimatedStyle(() => ({ opacity: pulse.get() }));
+
+  return (
+    <Animated.View
+      entering={FadeIn.duration(180)}
+      exiting={FadeOut.duration(160)}
+      style={[styles.skeletonList, animStyle]}
+    >
+      <View style={styles.skeletonHero} />
+      {[0, 1, 2].map((i) => (
+        <View key={i} style={styles.skeletonCard}>
+          <View style={styles.skeletonCardLeft}>
+            <View style={[styles.skeletonLine, { width: "62%", height: 16 }]} />
+            <View style={[styles.skeletonLine, { width: "88%", height: 12 }]} />
+            <View style={[styles.skeletonLine, { width: "42%", height: 14 }]} />
+          </View>
+          <View style={styles.skeletonThumb} />
+        </View>
+      ))}
+    </Animated.View>
+  );
+}
+
 export default function ServicesCatalogScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const isNarrow = width < 360;
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
 
   // 1. useState: Filter kategori, Search query, Counter jumlah/berat cucian
   const [selectedCategoryId, setSelectedCategoryId] =
@@ -135,27 +182,52 @@ export default function ServicesCatalogScreen() {
     setQuantity((prev) => Math.min(selectedService.maxOrder, prev + 1));
   };
 
-  const estimatedTotal = selectedService ? selectedService.price * quantity : 0;
+  const handleOpenOrderModal = useCallback(
+    (service?: LaundryService) => {
+      const target = service ?? selectedService;
+      if (!target) {
+        router.push("/order");
+        return;
+      }
+      router.push({
+        pathname: "/order",
+        params: {
+          serviceId: target.id,
+          quantity: quantity.toString(),
+          promoCode: selectedPromoCode,
+        },
+      });
+    },
+    [quantity, router, selectedPromoCode, selectedService],
+  );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+    <View style={styles.safeArea}>
       <Stack.Screen options={{ headerShown: false }} />
       <StatusBar style="dark" />
 
       <View style={styles.container}>
-        <ServiceHeader />
+        <LiquidBackdrop scrollY={scrollY} idPrefix="services" />
+        <ServiceHeader scrollY={scrollY} />
 
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: selectedService ? 130 + insets.bottom : 32 },
+            { paddingBottom: 108 + insets.bottom },
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
           {promos.length > 0 ? (
             <View style={styles.promoSection}>
-              <Text style={styles.promoHeading}>Promo Tersedia</Text>
+              <View style={styles.promoHeaderRow}>
+                <View style={styles.promoHeadingIcon}>
+                  <Tag size={13} color={COLORS.textOnWarm} />
+                </View>
+                <Text style={styles.promoHeading}>Promo Tersedia</Text>
+              </View>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -164,7 +236,7 @@ export default function ServicesCatalogScreen() {
                 {promos.map((promo) => {
                   const isPromoSelected = selectedPromoCode === promo.code;
                   return (
-                    <Pressable
+                    <ScalePressable
                       key={promo.id}
                       accessibilityRole="button"
                       accessibilityLabel={`Pilih promo ${promo.code}`}
@@ -173,7 +245,6 @@ export default function ServicesCatalogScreen() {
                           prev === promo.code ? "" : promo.code,
                         )
                       }
-                      style={({ pressed }) => [pressed && styles.pressed]}
                     >
                       <View
                         style={[
@@ -196,7 +267,7 @@ export default function ServicesCatalogScreen() {
                           {promo.description}
                         </Text>
                       </View>
-                    </Pressable>
+                    </ScalePressable>
                   );
                 })}
               </ScrollView>
@@ -204,12 +275,7 @@ export default function ServicesCatalogScreen() {
           ) : null}
 
           {isLoadingCatalog ? (
-            <View style={styles.statusState}>
-              <Text style={styles.statusTitle}>Memuat katalog layanan...</Text>
-              <Text style={styles.statusSubtitle}>
-                Data layanan dan promo sedang diambil dari server.
-              </Text>
-            </View>
+            <CatalogSkeleton />
           ) : catalogError ? (
             <View style={styles.statusState}>
               <Text style={styles.statusTitle}>Katalog belum tersedia</Text>
@@ -239,6 +305,9 @@ export default function ServicesCatalogScreen() {
               <View style={styles.servicesList}>
                 {filteredServices.length === 0 ? (
                   <View style={styles.emptyState}>
+                    <View style={styles.emptyIconBadge}>
+                      <PackageSearch size={28} color={COLORS.brandBlueDark} />
+                    </View>
                     <Text style={styles.emptyTitle}>
                       Layanan Tidak Ditemukan
                     </Text>
@@ -267,44 +336,33 @@ export default function ServicesCatalogScreen() {
                     </Pressable>
                   </View>
                 ) : (
-                  filteredServices.map((service) => (
-                    <ServiceCard
+                  filteredServices.map((service, idx) => (
+                    <Animated.View
                       key={service.id}
-                      service={service}
-                      isSelected={selectedServiceId === service.id}
-                      quantity={quantity}
-                      isNarrow={isNarrow}
-                      onSelect={handleSelectService}
-                      onDecreaseQuantity={handleDecreaseQuantity}
-                      onIncreaseQuantity={handleIncreaseQuantity}
-                      onViewDetail={handleViewDetail}
-                    />
+                      entering={FadeInDown.delay(Math.min(idx, 6) * 45).duration(280)}
+                    >
+                      <ServiceCard
+                        service={service}
+                        isSelected={selectedServiceId === service.id}
+                        quantity={quantity}
+                        isNarrow={isNarrow}
+                        onSelect={handleSelectService}
+                        onDecreaseQuantity={handleDecreaseQuantity}
+                        onIncreaseQuantity={handleIncreaseQuantity}
+                        onViewDetail={handleViewDetail}
+                        onOrderPress={handleOpenOrderModal}
+                      />
+                    </Animated.View>
                   ))
                 )}
               </View>
             </>
           )}
-        </ScrollView>
+        </Animated.ScrollView>
 
-        {selectedService ? (
-          <ServiceBottomBar
-            selectedService={selectedService}
-            quantity={quantity}
-            estimatedTotal={estimatedTotal}
-            onOpenOrderModal={() =>
-              router.push({
-                pathname: "/order",
-                params: {
-                  serviceId: selectedService.id,
-                  quantity: quantity.toString(),
-                  promoCode: selectedPromoCode,
-                },
-              })
-            }
-          />
-        ) : null}
+        <MainBottomNavigation scrollY={scrollY} />
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -329,10 +387,67 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
     marginBottom: SPACING.base,
   },
+  promoHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  promoHeadingIcon: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    backgroundColor: COLORS.brandYellow,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   promoHeading: {
     color: COLORS.textPrimary,
     fontSize: 15,
     fontWeight: "700",
+  },
+  skeletonList: {
+    gap: SPACING.md,
+    marginTop: 6,
+  },
+  skeletonHero: {
+    height: 148,
+    borderRadius: 20,
+    backgroundColor: "rgba(255,255,255,0.85)",
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+  },
+  skeletonCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 16,
+    borderRadius: RADIUS.card,
+    backgroundColor: "rgba(255,255,255,0.9)",
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+  },
+  skeletonCardLeft: {
+    flex: 1,
+    gap: 10,
+  },
+  skeletonLine: {
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceSecondary,
+  },
+  skeletonThumb: {
+    width: 68,
+    height: 58,
+    borderRadius: 12,
+    backgroundColor: COLORS.brandBlueSoft,
+  },
+  emptyIconBadge: {
+    width: 58,
+    height: 58,
+    borderRadius: 18,
+    backgroundColor: COLORS.brandBlueSoft,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
   },
   promoScroll: {
     gap: SPACING.sm + 2,
@@ -391,7 +506,7 @@ const styles = StyleSheet.create({
   },
   statusState: {
     alignItems: "center",
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderColor: COLORS.borderDefault,
     borderRadius: RADIUS.card,
     borderWidth: 1,
@@ -421,12 +536,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.xl,
   },
   retryButtonText: {
-    color: COLORS.textOnAccent,
+    color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: "700",
   },
   emptyState: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: 24,
     alignItems: "center",

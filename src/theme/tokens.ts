@@ -1,17 +1,26 @@
 export const COLORS = {
-  // Brand Colors
-  brandBlue: "#3998E5",
+  // Brand Colors (Logo Palette: Biru Air, Krem Mentega, Persik Muda)
+  brandBlue: "#6CB5F0",
   brandBlueDark: "#2476BC",
   brandBlueSoft: "#EAF5FF",
-  brandYellow: "#FFE98A",
-  brandOrange: "#FFB45C",
-  brandOrangeSoft: "#FFF2DE",
+  brandYellow: "#F5EAA8",
+  brandOrange: "#F7CE9A",
+  brandOrangeSoft: "#FFF4E5",
 
-  // Light Theme Surfaces & Backgrounds
-  bgPrimary: "#F7F9FC",
+  // Light Theme Surfaces & Backgrounds (Fresh Sky-Blue Canvas + Unified Blue Chrome)
+  bgPrimary: "#EBF4FC",
   surfacePrimary: "#FFFFFF",
-  surfaceSecondary: "#F1F5F9",
-  borderDefault: "#E2E8F0",
+  surfaceCard: "#FFFFFF",
+  surfaceSecondary: "#E2EFFA",
+  surfaceTintedBlue: "#E3F2FD",
+  surfaceTintedWarm: "#FDF6E7",
+  borderDefault: "rgba(36, 118, 188, 0.14)",
+  borderGlass: "rgba(108, 181, 240, 0.42)",
+  chromeSurface: "rgba(212, 235, 253, 0.9)",
+  chromeBorder: "rgba(108, 181, 240, 0.45)",
+  glassSurface: "rgba(212, 235, 253, 0.9)",
+  glassBorder: "rgba(108, 181, 240, 0.45)",
+  glassHighlight: "rgba(255, 255, 255, 0.78)",
 
   // Text Hierarchy
   textPrimary: "#172033",
@@ -62,24 +71,24 @@ export const LAYOUT = {
 
 export const SHADOWS = {
   subtle: {
-    shadowColor: "#172033",
+    shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.04,
     shadowRadius: 8,
     elevation: 2,
   },
   card: {
-    shadowColor: "#172033",
+    shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.06,
-    shadowRadius: 12,
+    shadowRadius: 14,
     elevation: 3,
   },
   modal: {
     shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: -4 },
+    shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.1,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowRadius: 20,
+    elevation: 8,
   },
 } as const;

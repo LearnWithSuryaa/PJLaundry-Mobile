@@ -6,14 +6,18 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import LiquidBackdrop from "../components/common/LiquidBackdrop";
 import { useAuth } from "../features/auth/AuthProvider";
 import {
   COLORS,
@@ -31,6 +35,12 @@ export default function AuthScreen() {
   const router = useRouter();
   const { redirect } = useLocalSearchParams<{ redirect?: string }>();
   const { configError, signIn, signUp } = useAuth();
+  const scrollY = useSharedValue(0);
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
   const [mode, setMode] = useState<AuthMode>("sign-in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -96,11 +106,14 @@ export default function AuthScreen() {
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <Stack.Screen options={{ headerShown: false }} />
       <StatusBar style="dark" />
+      <LiquidBackdrop scrollY={scrollY} variant="cool" idPrefix="auth" />
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -110,7 +123,13 @@ export default function AuthScreen() {
             accessibilityRole="button"
             accessibilityLabel="Kembali ke katalog layanan"
             hitSlop={8}
-            onPress={() => router.back()}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace("/services");
+              }
+            }}
             style={({ pressed }) => [
               styles.backTouch,
               pressed && styles.pressed,
@@ -388,7 +407,7 @@ export default function AuthScreen() {
               </Text>
             </Pressable>
           </View>
-        </ScrollView>
+        </Animated.ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -432,14 +451,15 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.xl,
   },
   logoBadge: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
+    width: 62,
+    height: 62,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: COLORS.brandBlueSoft,
-    borderWidth: 1,
-    borderColor: "#D6E9FA",
+    backgroundColor: COLORS.surfacePrimary,
+    borderWidth: 1.5,
+    borderColor: COLORS.brandBlue,
+    ...SHADOWS.card,
   },
   brandName: {
     color: COLORS.textPrimary,
@@ -469,12 +489,12 @@ const styles = StyleSheet.create({
   },
 
   card: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
-    borderWidth: 1,
-    borderColor: COLORS.borderDefault,
+    borderWidth: 1.2,
+    borderColor: COLORS.glassBorder,
     padding: SPACING.base + 2,
-    ...SHADOWS.subtle,
+    ...SHADOWS.card,
   },
 
   modeSwitcher: {

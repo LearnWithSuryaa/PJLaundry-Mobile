@@ -7,17 +7,17 @@ module.exports = {
     extend: {
       colors: {
         brand: {
-          blue: "#3998E5",
+          blue: "#6CB5F0",
           "blue-dark": "#2476BC",
           "blue-soft": "#EAF5FF",
-          yellow: "#FFE98A",
-          orange: "#FFB45C",
-          "orange-soft": "#FFF2DE",
+          yellow: "#F5EAA8",
+          orange: "#F7CE9A",
+          "orange-soft": "#FFF4E5",
         },
         surface: {
           primary: "#FFFFFF",
           secondary: "#F1F5F9",
-          background: "#F7F9FC",
+          background: "#EAF3FA",
         },
         border: {
           default: "#E2E8F0",

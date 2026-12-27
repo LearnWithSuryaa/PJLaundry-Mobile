@@ -2,7 +2,6 @@ import * as Haptics from "expo-haptics";
 import { Stack, useRouter, type Href } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import {
-  ArrowLeft,
   Bell,
   ChevronRight,
   Headphones,
@@ -20,14 +19,21 @@ import {
   Alert,
   Linking,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import Animated, {
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
+import AppGlassHeader from "../components/common/AppGlassHeader";
+import LiquidBackdrop from "../components/common/LiquidBackdrop";
+import MainBottomNavigation from "../components/common/MainBottomNavigation";
 import { useAuth } from "../features/auth/AuthProvider";
 import {
   triggerHapticImpact,
@@ -54,6 +60,14 @@ type FieldName = "fullName" | "phone" | "addressLabel" | "addressText";
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
   const { session, isLoading, signOut } = useAuth();
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -175,52 +189,80 @@ export default function ProfileScreen() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.safeArea}>
+      <View style={styles.safeArea}>
         <Stack.Screen options={{ headerShown: false }} />
+        <StatusBar style="dark" />
+        <LiquidBackdrop variant="cool" idPrefix="profile-loading" />
+        <AppGlassHeader
+          title="Profil Akun"
+          subtitle="Memuat informasi akun..."
+          idPrefix="profile-header-loading"
+        />
         <View style={styles.loadingState}>
           <ActivityIndicator color={COLORS.brandBlueDark} />
           <Text style={styles.loadingText}>Memuat akun...</Text>
         </View>
-      </SafeAreaView>
+        <MainBottomNavigation />
+      </View>
     );
   }
 
   if (!session || !user) return null;
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+    <View style={styles.safeArea}>
       <Stack.Screen options={{ headerShown: false }} />
       <StatusBar style="dark" />
+      <LiquidBackdrop scrollY={scrollY} variant="cool" idPrefix="profile" />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Kembali"
-          hitSlop={8}
-          onPress={() => router.back()}
-          style={({ pressed }) => [pressed && styles.pressed]}
-        >
-          <View style={styles.iconButtonSurface}>
-            <ArrowLeft size={20} color={COLORS.textPrimary} strokeWidth={2.2} />
-          </View>
-        </Pressable>
-        <Text style={styles.headerTitle}>Profil</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+      <AppGlassHeader
+        title="Profil Akun"
+        subtitle="Kelola alamat, notifikasi & sesi"
+        scrollY={scrollY}
+        idPrefix="profile-header"
+      />
 
-      <ScrollView
-        contentContainerStyle={styles.content}
+      <Animated.ScrollView
+        style={styles.scroll}
+        onScroll={scrollHandler}
+        scrollEventThrottle={16}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: 108 + insets.bottom },
+        ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Hero akun */}
+        {/* Tinted Liquid-Glass Hero akun */}
         <View style={styles.accountHero}>
+          <Svg
+            width="100%"
+            height="100%"
+            style={StyleSheet.absoluteFill}
+            preserveAspectRatio="none"
+            pointerEvents="none"
+          >
+            <Defs>
+              <LinearGradient id="profile-hero-tint" x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor="#E6F4FE" stopOpacity="0.96" />
+                <Stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.95" />
+                <Stop offset="100%" stopColor="#FFF5DF" stopOpacity="0.95" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#profile-hero-tint)" />
+          </Svg>
+          <View style={styles.heroSpecular} pointerEvents="none" />
           <View style={styles.avatar}>
-            <UserRound size={28} color={COLORS.brandBlueDark} strokeWidth={2} />
+            <UserRound size={28} color={COLORS.brandBlueDark} strokeWidth={2.2} />
           </View>
           <View style={styles.accountIdentity}>
-            <Text style={styles.accountLabel}>Akun aktif</Text>
+            <View style={styles.accountBadgeRow}>
+              <Text style={styles.accountLabel}>Akun aktif</Text>
+              <View style={styles.statusPill}>
+                <View style={styles.statusDot} />
+                <Text style={styles.statusPillText}>Terverifikasi</Text>
+              </View>
+            </View>
             <Text style={styles.email} numberOfLines={1}>
               {user.email ?? "Email tidak tersedia"}
             </Text>
@@ -261,11 +303,11 @@ export default function ProfileScreen() {
           </View>
         ) : null}
 
-        {/* Riwayat pesanan */}
+        {/* Riwayat notifikasi */}
         <View style={styles.menuWrap}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Buka pengingat notifikasi lokal"
+            accessibilityLabel="Buka riwayat notifikasi"
             onPress={() => router.push("/notification-reminder" as Href)}
             style={({ pressed }) => [pressed && styles.pressed]}
           >
@@ -274,9 +316,9 @@ export default function ProfileScreen() {
                 <Bell size={20} color={COLORS.brandBlueDark} strokeWidth={2} />
               </View>
               <View style={styles.menuTextContainer}>
-                <Text style={styles.menuTitle}>Pengingat lokal</Text>
+                <Text style={styles.menuTitle}>Riwayat notifikasi</Text>
                 <Text style={styles.menuSubtitle}>
-                  Jadwalkan dan batalkan pengingat di perangkat
+                  Lihat pembaruan status pesanan dan notifikasi masuk
                 </Text>
               </View>
               <ChevronRight
@@ -532,8 +574,10 @@ export default function ProfileScreen() {
             </View>
           </Pressable>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+      </Animated.ScrollView>
+
+      <MainBottomNavigation scrollY={scrollY} />
+    </View>
   );
 }
 
@@ -551,8 +595,20 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: LAYOUT.screenPadding,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderDefault,
-    backgroundColor: COLORS.surfacePrimary,
+    borderBottomColor: COLORS.glassBorder,
+    backgroundColor: COLORS.glassSurface,
+    overflow: "hidden",
+  },
+  headerSpecular: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 1.5,
+    backgroundColor: COLORS.glassHighlight,
+  },
+  scroll: {
+    flex: 1,
   },
   iconButtonSurface: {
     width: TOUCH_TARGET.min,
@@ -589,6 +645,27 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: SPACING.base,
     marginBottom: SPACING.lg,
+    padding: SPACING.base,
+    borderRadius: 20,
+    backgroundColor: COLORS.surfacePrimary,
+    borderWidth: 1.2,
+    borderColor: COLORS.glassBorder,
+    overflow: "hidden",
+    ...SHADOWS.card,
+  },
+  heroSpecular: {
+    position: "absolute",
+    top: 0,
+    left: 16,
+    right: 16,
+    height: 1.5,
+    backgroundColor: COLORS.glassHighlight,
+  },
+  accountBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 4,
   },
   avatar: {
     width: 60,
@@ -596,9 +673,10 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: COLORS.brandBlueSoft,
-    borderWidth: 1,
-    borderColor: "#D6E9FA",
+    backgroundColor: COLORS.surfacePrimary,
+    borderWidth: 1.5,
+    borderColor: COLORS.brandBlue,
+    ...SHADOWS.subtle,
   },
   accountIdentity: {
     flex: 1,
@@ -619,12 +697,12 @@ const styles = StyleSheet.create({
 
   /* Detail sesi */
   detailsCard: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderColor: COLORS.borderDefault,
     borderRadius: RADIUS.card,
     borderWidth: 1,
     paddingHorizontal: SPACING.base,
-    ...SHADOWS.subtle,
+    ...SHADOWS.card,
   },
   detailRow: {
     minHeight: 52,
@@ -656,11 +734,13 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "500",
     textAlign: "right",
+    fontVariant: ["tabular-nums"],
   },
   detailValueId: {
     color: COLORS.textPrimary,
     fontSize: 12,
     lineHeight: 17,
+    fontVariant: ["tabular-nums"],
   },
   divider: {
     height: 1,

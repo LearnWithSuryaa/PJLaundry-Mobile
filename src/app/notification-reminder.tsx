@@ -1,882 +1,715 @@
-import { Stack, useRouter } from "expo-router";
+import { Stack, useFocusEffect, useRouter, type Href } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import {
-  ArrowLeft,
   Bell,
-  CalendarClock,
-  Repeat,
-  Send,
+  BellOff,
+  CheckCheck,
+  CheckCircle2,
+  Clock,
   Trash2,
+  Truck,
+  WashingMachine,
+  XCircle,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
+  RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   View,
-  type TextInputProps,
 } from "react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import AppGlassHeader from "../components/common/AppGlassHeader";
+import LiquidBackdrop from "../components/common/LiquidBackdrop";
+import ScalePressable from "../components/common/ScalePressable";
 import { useAuth } from "../features/auth/AuthProvider";
 import {
-  cancelScheduledReminder,
-  getScheduledReminders,
-  scheduleDailyLaundryReminder,
-  scheduleDatedLaundryReminder,
-  scheduleQuickPickupReminder,
-  sendInstantOrderNotification,
-  type ScheduledReminderItem,
-} from "../features/device/notifications";
+  clearNotificationHistory,
+  deleteNotificationHistoryItem,
+  getNotificationHistory,
+  markAllNotificationsRead,
+  markNotificationRead,
+  type NotificationHistoryItem,
+} from "../features/device/notificationHistory";
 import {
   getMyOrders,
   type OrderApiItem,
 } from "../features/services/servicesApi";
-import { COLORS, LAYOUT, RADIUS, SPACING, TOUCH_TARGET } from "../theme/tokens";
+import {
+  COLORS,
+  LAYOUT,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  TOUCH_TARGET,
+} from "../theme/tokens";
 
-type Action = "instant" | "seconds" | "daily" | "cancel";
-type ScheduleMode = "daily" | "date";
+type FilterTab = "all" | "unread" | "orders";
 
-const DELAY_PRESETS = [
-  { label: "5 dtk", value: "5" },
-  { label: "30 dtk", value: "30" },
-  { label: "1 mnt", value: "60" },
-  { label: "15 mnt", value: "900" },
-] as const;
+const FILTER_TABS: readonly { id: FilterTab; label: string }[] = [
+  { id: "all", label: "Semua" },
+  { id: "unread", label: "Belum Dibaca" },
+  { id: "orders", label: "Pesanan" },
+];
 
-const buildUpcomingDays = () => {
-  const base = new Date();
-  base.setHours(0, 0, 0, 0);
-  return Array.from({ length: 7 }, (_, offset) => {
-    const date = new Date(base);
-    date.setDate(base.getDate() + offset);
-    const dayName =
-      offset === 0
-        ? "Hari ini"
-        : offset === 1
-          ? "Besok"
-          : date.toLocaleDateString("id-ID", { weekday: "short" });
-    const dateLabel = date.toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "short",
-    });
-    return {
-      key: `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`,
-      dayName,
-      dateLabel,
-      date,
-    };
-  });
-};
-
-const formatDateTimePreview = (date: Date) =>
-  date.toLocaleString("id-ID", {
-    weekday: "long",
+const formatTimestamp = (iso: string) => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "-";
+  return date.toLocaleString("id-ID", {
     day: "numeric",
-    month: "long",
-    year: "numeric",
+    month: "short",
     hour: "2-digit",
     minute: "2-digit",
   });
+};
 
-const digitsOnly = (set: (value: string) => void) => (value: string) =>
-  set(value.replace(/\D/g, ""));
+const getNotificationTone = (status?: string) => {
+  const s = (status ?? "").toLowerCase();
+  if (s === "completed" || s.includes("selesai")) {
+    return { bg: COLORS.successSurface, fg: COLORS.success, icon: CheckCircle2 };
+  }
+  if (s === "cancelled" || s.includes("batal")) {
+    return { bg: COLORS.errorSurface, fg: COLORS.error, icon: XCircle };
+  }
+  if (s === "processing" || s.includes("cuci")) {
+    return { bg: COLORS.brandBlueSoft, fg: COLORS.brandBlueDark, icon: WashingMachine };
+  }
+  if (s === "pickup_scheduled") {
+    return { bg: COLORS.brandOrangeSoft, fg: COLORS.textOnWarm, icon: Truck };
+  }
+  if (s === "pending" || s === "confirmed") {
+    return { bg: COLORS.warningSurface, fg: COLORS.textOnWarm, icon: Clock };
+  }
+  return { bg: COLORS.brandBlueSoft, fg: COLORS.brandBlueDark, icon: Bell };
+};
 
-function Field({ label, ...props }: TextInputProps & { label: string }) {
+const buildOrderHistoryItem = (order: OrderApiItem): NotificationHistoryItem => {
+  const ref = order.order_number ?? order.id.slice(0, 8);
+  const status = order.status.toLowerCase();
+  const title =
+    status === "completed"
+      ? `Pesanan #${ref} selesai`
+      : status === "cancelled"
+        ? `Pesanan #${ref} dibatalkan`
+        : status === "processing"
+          ? `Pesanan #${ref} sedang dicuci`
+          : status === "pickup_scheduled"
+            ? `Penjemputan #${ref} terjadwal`
+            : status === "confirmed"
+              ? `Pesanan #${ref} dikonfirmasi`
+              : `Pesanan #${ref} diterima`;
+
+  const serviceName = order.items?.[0]?.service?.name ?? "Layanan PJLaundry";
+  const body =
+    status === "completed"
+      ? `${serviceName} sudah selesai dan siap diambil atau diantar.`
+      : status === "cancelled"
+        ? `Pesanan ${serviceName} telah dibatalkan.`
+        : `Status terbaru untuk ${serviceName}. Ketuk untuk memantau progres cucian.`;
+
+  return {
+    id: `order-activity-${order.id}-${order.status}`,
+    title,
+    body,
+    receivedAt: order.created_at,
+    read: true,
+    orderNumber: order.order_number ?? order.id,
+    orderId: order.id,
+    status: order.status,
+    screen: "/order/tracking",
+  };
+};
+
+function HistorySkeleton() {
+  const pulse = useSharedValue(0.5);
+
+  useEffect(() => {
+    pulse.set(withRepeat(withTiming(1, { duration: 820 }), -1, true));
+  }, [pulse]);
+
+  const animStyle = useAnimatedStyle(() => ({ opacity: pulse.get() }));
+
   return (
-    <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        placeholderTextColor={COLORS.textDisabled}
-        style={styles.input}
-        returnKeyType="done"
-        {...props}
+    <Animated.View
+      entering={FadeIn.duration(180)}
+      exiting={FadeOut.duration(150)}
+      style={[styles.listGap, animStyle]}
+    >
+      {[0, 1, 2].map((i) => (
+        <View key={i} style={styles.card}>
+          <View style={styles.cardRow}>
+            <View style={styles.skeletonIcon} />
+            <View style={styles.skeletonBody}>
+              <View style={[styles.skeletonLine, { width: "68%", height: 14 }]} />
+              <View style={[styles.skeletonLine, { width: "92%", height: 12 }]} />
+              <View style={[styles.skeletonLine, { width: "38%", height: 11 }]} />
+            </View>
+          </View>
+        </View>
+      ))}
+    </Animated.View>
+  );
+}
+
+export default function NotificationHistoryScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { session } = useAuth();
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
+
+  const [storedItems, setStoredItems] = useState<NotificationHistoryItem[]>([]);
+  const [orderItems, setOrderItems] = useState<NotificationHistoryItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const [localHistory, myOrders] = await Promise.all([
+        getNotificationHistory(),
+        session?.access_token
+          ? getMyOrders(session.access_token).catch(() => [] as OrderApiItem[])
+          : Promise.resolve([] as OrderApiItem[]),
+      ]);
+      setStoredItems(localHistory);
+      setOrderItems(myOrders.slice(0, 15).map(buildOrderHistoryItem));
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, [session?.access_token]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadNotifications();
+    }, [loadNotifications]),
+  );
+
+  // Gabungkan notifikasi perangkat & aktivitas pesanan tanpa duplikat
+  const allNotifications = useMemo(() => {
+    const seenOrderKeys = new Set(
+      storedItems
+        .filter((item) => item.orderNumber && item.status)
+        .map((item) => `${item.orderNumber}:${item.status}`),
+    );
+    const mergedOrders = orderItems.filter(
+      (item) =>
+        !(item.orderNumber && item.status && seenOrderKeys.has(`${item.orderNumber}:${item.status}`)),
+    );
+    return [...storedItems, ...mergedOrders].sort(
+      (a, b) =>
+        new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime(),
+    );
+  }, [orderItems, storedItems]);
+
+  const unreadCount = useMemo(
+    () => allNotifications.filter((item) => !item.read).length,
+    [allNotifications],
+  );
+
+  const filteredNotifications = useMemo(() => {
+    if (activeFilter === "unread") {
+      return allNotifications.filter((item) => !item.read);
+    }
+    if (activeFilter === "orders") {
+      return allNotifications.filter((item) => Boolean(item.orderNumber));
+    }
+    return allNotifications;
+  }, [activeFilter, allNotifications]);
+
+  const handleRefresh = () => {
+    setIsRefreshing(true);
+    void loadNotifications();
+  };
+
+  const handleOpenItem = async (item: NotificationHistoryItem) => {
+    if (!item.read) {
+      const updated = await markNotificationRead(item.id);
+      setStoredItems(updated);
+    }
+
+    if (item.orderNumber) {
+      router.push({
+        pathname: "/order/tracking",
+        params: {
+          orderNumber: item.orderNumber,
+          ...(item.orderId ? { orderId: item.orderId } : {}),
+          ...(item.status ? { status: item.status } : {}),
+        },
+      } as Href);
+      return;
+    }
+
+    if (item.screen && item.screen !== "/notification-reminder") {
+      router.push(item.screen as Href);
+    } else {
+      router.push("/orders");
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    const updated = await markAllNotificationsRead();
+    setStoredItems(updated);
+  };
+
+  const handleDeleteOne = async (id: string) => {
+    const updated = await deleteNotificationHistoryItem(id);
+    setStoredItems(updated);
+  };
+
+  const handleClearStored = () => {
+    Alert.alert(
+      "Bersihkan riwayat notifikasi?",
+      "Semua notifikasi yang tersimpan di perangkat ini akan dihapus.",
+      [
+        { text: "Batal", style: "cancel" },
+        {
+          text: "Hapus",
+          style: "destructive",
+          onPress: () => {
+            void clearNotificationHistory().then(() => setStoredItems([]));
+          },
+        },
+      ],
+    );
+  };
+
+  const storedIds = useMemo(
+    () => new Set(storedItems.map((i) => i.id)),
+    [storedItems],
+  );
+
+  return (
+    <View style={styles.safeArea}>
+      <StatusBar style="dark" />
+      <Stack.Screen options={{ headerShown: false }} />
+      <LiquidBackdrop scrollY={scrollY} idPrefix="notif-history" />
+
+      <AppGlassHeader
+        title="Riwayat Notifikasi"
+        subtitle={
+          unreadCount > 0
+            ? `${unreadCount} notifikasi belum dibaca`
+            : `${allNotifications.length} pembaruan tercatat`
+        }
+        scrollY={scrollY}
+        idPrefix="notif-header"
+        onBackPress={() => {
+          if (router.canGoBack()) {
+            router.back();
+          } else {
+            router.replace("/services");
+          }
+        }}
+        rightSlot={
+          unreadCount > 0 ? (
+            <ScalePressable
+              accessibilityRole="button"
+              accessibilityLabel="Tandai semua notifikasi sudah dibaca"
+              onPress={() => void handleMarkAllRead()}
+              style={styles.headerActionTouch}
+            >
+              <View style={styles.headerActionSurface}>
+                <CheckCheck size={18} color={COLORS.brandBlueDark} />
+              </View>
+            </ScalePressable>
+          ) : undefined
+        }
       />
+
+      <Animated.ScrollView
+        style={styles.scroll}
+        onScroll={scrollHandler}
+        scrollEventThrottle={16}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + 24, 32) },
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            tintColor={COLORS.brandBlueDark}
+          />
+        }
+      >
+        {/* Filter Bar + Clear Action */}
+        <View style={styles.toolbarRow}>
+          <View style={styles.filterGroup}>
+            {FILTER_TABS.map((tab) => {
+              const isActive = activeFilter === tab.id;
+              return (
+                <ScalePressable
+                  key={tab.id}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isActive }}
+                  onPress={() => setActiveFilter(tab.id)}
+                  style={styles.chipTouch}
+                >
+                  <View
+                    style={[styles.chip, isActive && styles.chipActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        isActive && styles.chipTextActive,
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                  </View>
+                </ScalePressable>
+              );
+            })}
+          </View>
+
+          {storedItems.length > 0 ? (
+            <ScalePressable
+              accessibilityRole="button"
+              accessibilityLabel="Hapus semua riwayat notifikasi tersimpan"
+              onPress={handleClearStored}
+              style={styles.clearTouch}
+            >
+              <Text style={styles.clearText}>Bersihkan</Text>
+            </ScalePressable>
+          ) : null}
+        </View>
+
+        {isLoading ? (
+          <HistorySkeleton />
+        ) : filteredNotifications.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIconBadge}>
+              <BellOff size={28} color={COLORS.brandBlueDark} />
+            </View>
+            <Text style={styles.emptyTitle}>
+              {activeFilter === "unread"
+                ? "Semua sudah dibaca"
+                : "Belum ada notifikasi"}
+            </Text>
+            <Text style={styles.emptySubtitle}>
+              {activeFilter === "unread"
+                ? "Tidak ada notifikasi baru yang belum Anda baca."
+                : "Pembaruan status penjemputan, pencucian, dan pesanan selesai akan muncul otomatis di sini."}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.listGap}>
+            {filteredNotifications.map((item, idx) => {
+              const tone = getNotificationTone(item.status);
+              const Icon = tone.icon;
+              const isDeletable = storedIds.has(item.id);
+
+              return (
+                <Animated.View
+                  key={item.id}
+                  entering={FadeInDown.delay(Math.min(idx, 6) * 40).duration(260)}
+                >
+                  <ScalePressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Buka notifikasi ${item.title}`}
+                    scaleTo={0.98}
+                    onPress={() => void handleOpenItem(item)}
+                  >
+                    <View
+                      style={[
+                        styles.card,
+                        !item.read && styles.cardUnread,
+                      ]}
+                    >
+                      <View style={styles.cardRow}>
+                        <View
+                          style={[
+                            styles.iconBadge,
+                            { backgroundColor: tone.bg },
+                          ]}
+                        >
+                          <Icon size={18} color={tone.fg} />
+                        </View>
+
+                        <View style={styles.cardBody}>
+                          <View style={styles.titleRow}>
+                            <Text style={styles.cardTitle} numberOfLines={1}>
+                              {item.title}
+                            </Text>
+                            {!item.read ? (
+                              <View style={styles.unreadDot} />
+                            ) : null}
+                          </View>
+
+                          {item.body ? (
+                            <Text style={styles.cardMessage} numberOfLines={2}>
+                              {item.body}
+                            </Text>
+                          ) : null}
+
+                          <View style={styles.metaRow}>
+                            <Text style={styles.timestamp}>
+                              {formatTimestamp(item.receivedAt)}
+                            </Text>
+                            {item.orderNumber ? (
+                              <View style={styles.orderChip}>
+                                <Text style={styles.orderChipText}>
+                                  #{item.orderNumber}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        </View>
+
+                        {isDeletable ? (
+                          <ScalePressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Hapus notifikasi ${item.title}`}
+                            onPress={() => void handleDeleteOne(item.id)}
+                            style={styles.deleteTouch}
+                          >
+                            <Trash2 size={16} color={COLORS.textSecondary} />
+                          </ScalePressable>
+                        ) : null}
+                      </View>
+                    </View>
+                  </ScalePressable>
+                </Animated.View>
+              );
+            })}
+          </View>
+        )}
+      </Animated.ScrollView>
     </View>
   );
 }
 
-function ActionButton({
-  label,
-  icon: Icon,
-  onPress,
-  disabled,
-  primary,
-}: {
-  label: string;
-  icon: typeof Send;
-  onPress: () => void;
-  disabled: boolean;
-  primary?: boolean;
-}) {
-  const color = primary ? COLORS.textOnAccent : COLORS.brandBlueDark;
-  return (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}>
-      {({ pressed }) => (
-        <View
-          style={[
-            styles.button,
-            primary && styles.buttonPrimary,
-            pressed && styles.pressed,
-            disabled && styles.disabled,
-          ]}
-        >
-          <Icon size={18} color={color} />
-          <Text style={[styles.buttonText, { color }]}>{label}</Text>
-        </View>
-      )}
-    </Pressable>
-  );
-}
-
-export default function NotificationReminderScreen() {
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { session } = useAuth();
-  const [orderNumber, setOrderNumber] = useState("");
-  const [orderError, setOrderError] = useState<string | null>(null);
-  const [seconds, setSeconds] = useState("5");
-  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>("date");
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const upcomingDays = useMemo(() => buildUpcomingDays(), []);
-  const [selectedDayKey, setSelectedDayKey] = useState(
-    () => buildUpcomingDays()[0].key,
-  );
-  const [dailyHour, setDailyHour] = useState(() => {
-    const next = new Date(Date.now() + 2 * 60 * 1000);
-    return String(next.getHours());
-  });
-  const [dailyMinute, setDailyMinute] = useState(() => {
-    const next = new Date(Date.now() + 2 * 60 * 1000);
-    return String(next.getMinutes());
-  });
-  const [reminders, setReminders] = useState<ScheduledReminderItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [activeAction, setActiveAction] = useState<Action | null>(null);
-  const isBusy = activeAction !== null;
-
-  const refreshReminders = useCallback(async () => {
-    try {
-      setReminders(await getScheduledReminders());
-    } catch {
-      setReminders([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 30000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    getScheduledReminders()
-      .then((items) => {
-        if (active) setReminders(items);
-      })
-      .catch(() => {
-        if (active) setReminders([]);
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const runAction = async (
-    action: Action,
-    failTitle: string,
-    task: () => Promise<void>,
-  ) => {
-    Keyboard.dismiss();
-    setActiveAction(action);
-    try {
-      await task();
-    } catch (error) {
-      Alert.alert(
-        failTitle,
-        error instanceof Error ? error.message : "Coba lagi nanti.",
-      );
-    } finally {
-      setActiveAction(null);
-    }
-  };
-
-  const requireOrderNumber = () => {
-    const trimmed = orderNumber.trim();
-    if (!trimmed) {
-      setOrderError("Nomor pesanan wajib diisi.");
-      Alert.alert(
-        "Nomor pesanan diperlukan",
-        "Masukkan nomor pesanan untuk isi notifikasi.",
-      );
-      return "";
-    }
-    return trimmed;
-  };
-
-  const verifyExistingOrder = async (
-    rawOrder: string,
-  ): Promise<OrderApiItem> => {
-    if (!session?.access_token) {
-      const message = "Sesi login tidak ditemukan. Silakan masuk kembali.";
-      setOrderError(message);
-      throw new Error(message);
-    }
-
-    const orders = await getMyOrders(session.access_token);
-    const normalizedInput = rawOrder.toLowerCase();
-    const matched = orders.find(
-      (order) =>
-        order.order_number?.toLowerCase() === normalizedInput ||
-        order.id.toLowerCase() === normalizedInput,
-    );
-
-    if (!matched) {
-      const message = `Pesanan #${rawOrder} tidak ditemukan di riwayat pesanan Anda.`;
-      setOrderError(message);
-      throw new Error(message);
-    }
-
-    setOrderError(null);
-    return matched;
-  };
-
-  const handleInstant = () => {
-    const order = requireOrderNumber();
-    if (!order) return;
-    void runAction("instant", "Gagal mengirim notifikasi", async () => {
-      const verifiedOrder = await verifyExistingOrder(order);
-      const canonicalOrderNumber =
-        verifiedOrder.order_number ?? verifiedOrder.id;
-      await sendInstantOrderNotification(
-        canonicalOrderNumber,
-        undefined,
-        verifiedOrder.status,
-      );
-      Alert.alert(
-        "Notifikasi dikirim",
-        `Notifikasi instan untuk pesanan #${canonicalOrderNumber} sudah dipicu.`,
-      );
-    });
-  };
-
-  const handleSchedule = () => {
-    const order = requireOrderNumber();
-    if (!order) return;
-    const delay = Number(seconds);
-    if (!Number.isInteger(delay) || delay < 5 || delay > 86400) {
-      Alert.alert(
-        "Waktu tidak valid",
-        "Gunakan waktu antara 5 sampai 86400 detik (24 jam).",
-      );
-      return;
-    }
-    void runAction("seconds", "Pengingat gagal dijadwalkan", async () => {
-      const verifiedOrder = await verifyExistingOrder(order);
-      const canonicalOrderNumber =
-        verifiedOrder.order_number ?? verifiedOrder.id;
-      await scheduleQuickPickupReminder(
-        canonicalOrderNumber,
-        delay,
-        verifiedOrder.status,
-      );
-      await refreshReminders();
-    });
-  };
-
-  const schedulePreview = useMemo(() => {
-    const hour = Number(dailyHour);
-    const minute = Number(dailyMinute);
-    if (
-      !dailyHour ||
-      !dailyMinute ||
-      !Number.isInteger(hour) ||
-      !Number.isInteger(minute) ||
-      hour < 0 ||
-      hour > 23 ||
-      minute < 0 ||
-      minute > 59
-    ) {
-      return {
-        date: null as Date | null,
-        isPast: false,
-        text: "Masukkan jam 0–23 dan menit 0–59.",
-      };
-    }
-
-    if (scheduleMode === "daily") {
-      const next = new Date(nowMs);
-      next.setHours(hour, minute, 0, 0);
-      const rolledToTomorrow = next.getTime() <= nowMs;
-      if (rolledToTomorrow) next.setDate(next.getDate() + 1);
-      return {
-        date: next,
-        isPast: false,
-        text: rolledToTomorrow
-          ? `Jam hari ini sudah lewat. Pengingat pertama: ${formatDateTimePreview(next)}.`
-          : `Pengingat pertama: ${formatDateTimePreview(next)} (berulang tiap hari).`,
-      };
-    }
-
-    const chosenDay =
-      upcomingDays.find((day) => day.key === selectedDayKey) ?? upcomingDays[0];
-    const target = new Date(chosenDay.date);
-    target.setHours(hour, minute, 0, 0);
-    const isPast = target.getTime() <= nowMs;
-    return {
-      date: target,
-      isPast,
-      text: isPast
-        ? `Waktu ${formatDateTimePreview(target)} sudah lewat. Pilih jam atau tanggal berikutnya.`
-        : `Dijadwalkan tepat pada: ${formatDateTimePreview(target)}.`,
-    };
-  }, [
-    dailyHour,
-    dailyMinute,
-    nowMs,
-    scheduleMode,
-    selectedDayKey,
-    upcomingDays,
-  ]);
-
-  const handleScheduleDaily = () => {
-    const hour = Number(dailyHour);
-    const minute = Number(dailyMinute);
-    // Number("") bernilai 0, jadi input kosong harus ditolak lebih dulu
-    if (
-      !dailyHour ||
-      !dailyMinute ||
-      !Number.isInteger(hour) ||
-      !Number.isInteger(minute) ||
-      hour < 0 ||
-      hour > 23 ||
-      minute < 0 ||
-      minute > 59
-    ) {
-      Alert.alert(
-        "Jam tidak valid",
-        "Masukkan jam 0 sampai 23 dan menit 0 sampai 59.",
-      );
-      return;
-    }
-
-    if (scheduleMode === "date") {
-      if (!schedulePreview.date || schedulePreview.isPast) {
-        Alert.alert(
-          "Waktu sudah lewat",
-          "Pilih tanggal atau jam di masa depan agar notifikasi dapat terkirim.",
-        );
-        return;
-      }
-      const targetDate = schedulePreview.date;
-      void runAction("daily", "Pengingat jadwal gagal", async () => {
-        const result = await scheduleDatedLaundryReminder(targetDate);
-        await refreshReminders();
-        Alert.alert(
-          "Pengingat terjadwal aktif",
-          `Notifikasi akan dikirim pada ${formatDateTimePreview(result.nextTriggerDate)}.`,
-        );
-      });
-      return;
-    }
-
-    void runAction("daily", "Pengingat harian gagal", async () => {
-      const result = await scheduleDailyLaundryReminder(hour, minute);
-      await refreshReminders();
-      Alert.alert(
-        "Pengingat harian aktif",
-        `Berulang tiap hari. Pengingat pertama: ${formatDateTimePreview(result.nextTriggerDate)}.`,
-      );
-    });
-  };
-
-  const handleCancelOne = (id: string) =>
-    void runAction("cancel", "Gagal membatalkan", async () => {
-      await cancelScheduledReminder(id);
-      await refreshReminders();
-    });
-
-  const cancelAll = () =>
-    void runAction("cancel", "Gagal membatalkan", async () => {
-      await Promise.all(
-        reminders.map((item) => cancelScheduledReminder(item.id)),
-      );
-      await refreshReminders();
-      Alert.alert(
-        "Pengingat dibatalkan",
-        "Semua pengingat lokal PJLaundry sudah dibatalkan.",
-      );
-    });
-
-  const confirmCancelAll = () =>
-    Alert.alert("Batalkan semua pengingat?", "Semua jadwal akan dihapus.", [
-      { text: "Kembali", style: "cancel" },
-      { text: "Batalkan semua", style: "destructive", onPress: cancelAll },
-    ]);
-
-  return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
-      <StatusBar style="dark" />
-      <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.header}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Kembali ke profil"
-          onPress={() => router.back()}
-          style={styles.backButton}
-        >
-          <ArrowLeft size={20} color={COLORS.textPrimary} />
-        </Pressable>
-        <Text style={styles.headerTitle}>Pengingat Lokal</Text>
-        <View style={styles.headerSpacer} />
-      </View>
-
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
-        <ScrollView
-          contentContainerStyle={[
-            styles.content,
-            { paddingBottom: insets.bottom + SPACING["2xl"] },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.intro}>
-            <View style={styles.iconSurface}>
-              <Bell size={22} color={COLORS.brandBlueDark} />
-            </View>
-            <Text style={styles.title}>Ingat jadwal laundry</Text>
-            <Text style={styles.detail}>
-              Uji notifikasi instan, atur pengingat penjemputan, atau jadwalkan
-              alarm harian langsung di perangkat ini tanpa koneksi backend.
-            </Text>
-          </View>
-
-          <View style={styles.card}>
-            <Field
-              label="Nomor pesanan"
-              value={orderNumber}
-              onChangeText={(value) => {
-                setOrderNumber(value);
-                if (orderError) setOrderError(null);
-              }}
-              placeholder="Contoh: PJ-102"
-              autoCapitalize="characters"
-              autoCorrect={false}
-            />
-            {orderError ? (
-              <Text style={styles.errorText}>{orderError}</Text>
-            ) : null}
-            <ActionButton
-              label={
-                activeAction === "instant"
-                  ? "Mengirim..."
-                  : "Tes notifikasi instan"
-              }
-              icon={Send}
-              onPress={handleInstant}
-              disabled={isBusy}
-            />
-            <View style={styles.divider} />
-            <Field
-              label="Jadwalkan dalam (detik)"
-              value={seconds}
-              onChangeText={digitsOnly(setSeconds)}
-              placeholder="5"
-              keyboardType="number-pad"
-              maxLength={5}
-              selectTextOnFocus
-            />
-            <View style={styles.row}>
-              {DELAY_PRESETS.map((preset) => (
-                <Pressable
-                  key={preset.value}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: seconds === preset.value }}
-                  onPress={() => setSeconds(preset.value)}
-                  style={[
-                    styles.chip,
-                    seconds === preset.value && styles.chipActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      seconds === preset.value && styles.chipTextActive,
-                    ]}
-                  >
-                    {preset.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <ActionButton
-              label={
-                activeAction === "seconds"
-                  ? "Menjadwalkan..."
-                  : "Jadwalkan pengingat"
-              }
-              icon={CalendarClock}
-              onPress={handleSchedule}
-              disabled={isBusy}
-              primary
-            />
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Jadwal & pengingat harian</Text>
-            <Text style={styles.detail}>
-              Pilih tanggal spesifik atau pengingat berulang setiap hari dengan
-              mode alarm tepat waktu.
-            </Text>
-            <View style={styles.row}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: scheduleMode === "date" }}
-                onPress={() => setScheduleMode("date")}
-                style={[
-                  styles.chip,
-                  scheduleMode === "date" && styles.chipActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    scheduleMode === "date" && styles.chipTextActive,
-                  ]}
-                >
-                  Pilih tanggal
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: scheduleMode === "daily" }}
-                onPress={() => setScheduleMode("daily")}
-                style={[
-                  styles.chip,
-                  scheduleMode === "daily" && styles.chipActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    scheduleMode === "daily" && styles.chipTextActive,
-                  ]}
-                >
-                  Setiap hari
-                </Text>
-              </Pressable>
-            </View>
-
-            {scheduleMode === "date" ? (
-              <View style={styles.field}>
-                <Text style={styles.label}>Hari & tanggal</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.dateScroll}
-                >
-                  {upcomingDays.map((day) => {
-                    const selected = day.key === selectedDayKey;
-                    return (
-                      <Pressable
-                        key={day.key}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        onPress={() => setSelectedDayKey(day.key)}
-                        style={[styles.dateChip, selected && styles.chipActive]}
-                      >
-                        <Text
-                          style={[
-                            styles.dateChipDay,
-                            selected && styles.chipTextActive,
-                          ]}
-                        >
-                          {day.dayName}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.dateChipSub,
-                            selected && styles.chipTextActive,
-                          ]}
-                        >
-                          {day.dateLabel}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            ) : null}
-
-            <View style={styles.row}>
-              <View style={styles.flex}>
-                <Field
-                  label="Jam (0–23)"
-                  value={dailyHour}
-                  onChangeText={digitsOnly(setDailyHour)}
-                  keyboardType="number-pad"
-                  maxLength={2}
-                  selectTextOnFocus
-                />
-              </View>
-              <View style={styles.flex}>
-                <Field
-                  label="Menit (0–59)"
-                  value={dailyMinute}
-                  onChangeText={digitsOnly(setDailyMinute)}
-                  keyboardType="number-pad"
-                  maxLength={2}
-                  selectTextOnFocus
-                />
-              </View>
-            </View>
-            <Text
-              style={schedulePreview.isPast ? styles.errorText : styles.detail}
-            >
-              {schedulePreview.text}
-            </Text>
-            <ActionButton
-              label={
-                activeAction === "daily"
-                  ? "Menyimpan..."
-                  : scheduleMode === "date"
-                    ? "Jadwalkan tanggal & jam"
-                    : "Aktifkan pengingat harian"
-              }
-              icon={Repeat}
-              onPress={handleScheduleDaily}
-              disabled={isBusy}
-            />
-          </View>
-
-          <View style={styles.card}>
-            <View style={styles.pendingHeader}>
-              <View style={styles.pendingCopy}>
-                <Text style={styles.sectionTitle}>Pengingat aktif</Text>
-                <Text style={styles.detail}>
-                  {isLoading
-                    ? "Memuat daftar pengingat..."
-                    : `${reminders.length} pengingat terjadwal di perangkat ini`}
-                </Text>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Batalkan semua pengingat lokal"
-                disabled={reminders.length === 0 || isBusy}
-                onPress={confirmCancelAll}
-                style={[
-                  styles.cancelButton,
-                  (reminders.length === 0 || isBusy) && styles.disabled,
-                ]}
-              >
-                <Trash2 size={16} color={COLORS.error} />
-                <Text style={styles.cancelText}>Batalkan semua</Text>
-              </Pressable>
-            </View>
-
-            {isLoading ? (
-              <ActivityIndicator color={COLORS.brandBlueDark} />
-            ) : reminders.length === 0 ? (
-              <Text style={styles.detail}>
-                Belum ada pengingat terjadwal. Tambahkan lewat formulir di atas.
-              </Text>
-            ) : (
-              reminders.map((item) => (
-                <View key={item.id} style={styles.reminderRow}>
-                  <View style={styles.reminderInfo}>
-                    <Text style={styles.sectionTitle}>{item.title}</Text>
-                    <Text style={styles.detail}>{item.body}</Text>
-                    <Text style={styles.reminderMeta}>
-                      {item.scheduleLabel
-                        ? item.scheduleLabel
-                        : item.kind === "daily-reminder"
-                          ? "Berulang harian"
-                          : item.kind === "date-reminder"
-                            ? "Jadwal tanggal & jam"
-                            : item.orderNumber
-                              ? `Pesanan #${item.orderNumber}`
-                              : "Pengingat sekali jalan"}
-                    </Text>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Batalkan ${item.title}`}
-                    disabled={isBusy}
-                    onPress={() => handleCancelOne(item.id)}
-                    style={[styles.itemCancelButton, isBusy && styles.disabled]}
-                  >
-                    <Trash2 size={18} color={COLORS.error} />
-                  </Pressable>
-                </View>
-              ))
-            )}
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
-  );
-}
-
-const center = { alignItems: "center", justifyContent: "center" } as const;
-const outline = { borderWidth: 1, borderColor: COLORS.borderDefault } as const;
-
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  safeArea: { flex: 1, backgroundColor: COLORS.bgPrimary },
-  header: {
-    minHeight: LAYOUT.headerHeight,
-    paddingHorizontal: SPACING.base,
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.bgPrimary,
+  },
+  scroll: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: LAYOUT.screenPadding,
+    paddingTop: SPACING.base,
+    gap: SPACING.base,
+  },
+  headerActionTouch: {
+    minWidth: TOUCH_TARGET.min,
+    minHeight: TOUCH_TARGET.min,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerActionSurface: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: "rgba(255, 255, 255, 0.92)",
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+    alignItems: "center",
+    justifyContent: "center",
+    ...SHADOWS.subtle,
+  },
+  toolbarRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
   },
-  backButton: {
-    ...center,
-    ...outline,
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    borderRadius: 14,
-    backgroundColor: COLORS.surfacePrimary,
-  },
-  headerTitle: { color: COLORS.textPrimary, fontSize: 18, fontWeight: "700" },
-  headerSpacer: { width: TOUCH_TARGET.min },
-  content: {
-    paddingHorizontal: SPACING.base,
-    paddingTop: SPACING.lg,
-    gap: SPACING.lg,
-  },
-  intro: { gap: SPACING.sm },
-  iconSurface: {
-    ...center,
-    width: 48,
-    height: 48,
-    borderRadius: 15,
-    backgroundColor: COLORS.brandBlueSoft,
-  },
-  title: {
-    color: COLORS.textPrimary,
-    fontSize: 25,
-    lineHeight: 31,
-    fontWeight: "800",
-  },
-  detail: { color: COLORS.textSecondary, fontSize: 13, lineHeight: 19 },
-  errorText: { color: COLORS.error, fontSize: 12, lineHeight: 17 },
-  card: {
-    ...outline,
-    backgroundColor: COLORS.surfacePrimary,
-    borderRadius: RADIUS.card,
-    padding: SPACING.base,
-    gap: SPACING.md,
-  },
-  sectionTitle: { color: COLORS.textPrimary, fontSize: 15, fontWeight: "700" },
-  field: { gap: 7 },
-  label: { color: COLORS.textPrimary, fontSize: 13, fontWeight: "700" },
-  input: {
-    ...outline,
-    minHeight: 52,
-    borderRadius: RADIUS.input,
-    backgroundColor: COLORS.bgPrimary,
-    paddingHorizontal: SPACING.md,
-    color: COLORS.textPrimary,
-    fontSize: 16,
-  },
-  button: {
-    ...center,
-    minHeight: 50,
-    borderRadius: RADIUS.button,
-    backgroundColor: COLORS.brandBlueSoft,
+  filterGroup: {
     flexDirection: "row",
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.base,
-  },
-  buttonPrimary: { backgroundColor: COLORS.brandBlueDark },
-  buttonText: { fontSize: 14, fontWeight: "700" },
-  divider: { height: 1, backgroundColor: COLORS.borderDefault },
-  row: { flexDirection: "row", gap: SPACING.sm },
-  chip: {
-    ...center,
-    ...outline,
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
     flex: 1,
-    minHeight: TOUCH_TARGET.min,
-    borderRadius: RADIUS.button,
+  },
+  chipTouch: {
+    minHeight: 40,
+    justifyContent: "center",
+  },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surfacePrimary,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
   },
   chipActive: {
     backgroundColor: COLORS.brandBlueDark,
     borderColor: COLORS.brandBlueDark,
   },
-  chipText: { color: COLORS.textPrimary, fontSize: 13, fontWeight: "700" },
-  chipTextActive: { color: COLORS.textOnAccent },
-  dateScroll: { gap: SPACING.sm, paddingVertical: 2 },
-  dateChip: {
-    ...center,
-    ...outline,
-    minWidth: 78,
-    minHeight: 54,
-    paddingHorizontal: SPACING.md,
-    borderRadius: RADIUS.input,
-    backgroundColor: COLORS.bgPrimary,
+  chipText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
   },
-  dateChipDay: { color: COLORS.textPrimary, fontSize: 12, fontWeight: "700" },
-  dateChipSub: { color: COLORS.textSecondary, fontSize: 11, fontWeight: "600" },
-  pendingHeader: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
+  chipTextActive: {
+    color: COLORS.textOnAccent,
+  },
+  clearTouch: {
+    minHeight: 40,
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+  clearText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: COLORS.error,
+  },
+  listGap: {
     gap: SPACING.md,
   },
-  pendingCopy: { flexGrow: 1, flexBasis: 180, gap: 4 },
-  cancelButton: {
-    ...center,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: "row",
-    gap: 6,
-    paddingHorizontal: 12,
-    borderRadius: RADIUS.button,
-    backgroundColor: COLORS.errorSurface,
+  card: {
+    backgroundColor: COLORS.surfaceCard,
+    borderRadius: RADIUS.card,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+    padding: 14,
+    ...SHADOWS.subtle,
   },
-  cancelText: { color: COLORS.error, fontSize: 13, fontWeight: "700" },
-  reminderRow: {
-    ...outline,
-    borderRadius: RADIUS.input,
-    backgroundColor: COLORS.bgPrimary,
-    padding: SPACING.md,
+  cardUnread: {
+    backgroundColor: COLORS.surfaceTintedBlue,
+    borderColor: "rgba(36, 118, 188, 0.28)",
+  },
+  cardRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  iconBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  cardBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  titleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACING.sm,
+    justifyContent: "space-between",
+    gap: 8,
   },
-  reminderInfo: { flex: 1, minWidth: 0, gap: 2 },
-  reminderMeta: {
+  cardTitle: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+  },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.brandBlueDark,
+    flexShrink: 0,
+  },
+  cardMessage: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.textSecondary,
+  },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 4,
+  },
+  timestamp: {
+    fontSize: 11.5,
+    fontWeight: "500",
+    color: COLORS.textDisabled,
+    fontVariant: ["tabular-nums"],
+  },
+  orderChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surfaceSecondary,
+  },
+  orderChipText: {
+    fontSize: 11,
+    fontWeight: "700",
     color: COLORS.brandBlueDark,
-    fontSize: 12,
-    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
-  itemCancelButton: {
-    ...center,
+  deleteTouch: {
     width: TOUCH_TARGET.min,
     height: TOUCH_TARGET.min,
-    borderRadius: RADIUS.input,
-    backgroundColor: COLORS.errorSurface,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: -8,
+    marginTop: -6,
   },
-  pressed: { opacity: 0.75 },
-  disabled: { opacity: 0.5 },
+  emptyCard: {
+    backgroundColor: COLORS.surfaceCard,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+    padding: SPACING["2xl"],
+    alignItems: "center",
+    marginTop: SPACING.lg,
+    ...SHADOWS.subtle,
+  },
+  emptyIconBadge: {
+    width: 60,
+    height: 60,
+    borderRadius: 18,
+    backgroundColor: COLORS.brandBlueSoft,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+    textAlign: "center",
+  },
+  emptySubtitle: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+    marginTop: 6,
+  },
+  skeletonIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    backgroundColor: COLORS.surfaceSecondary,
+  },
+  skeletonBody: {
+    flex: 1,
+    gap: 8,
+  },
+  skeletonLine: {
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceSecondary,
+  },
 });

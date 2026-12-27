@@ -5,6 +5,7 @@ import { AndroidImportance } from "expo-notifications";
 import { Platform } from "react-native";
 
 import { registerPushToken } from "../services/servicesApi";
+import { appendNotificationHistory } from "./notificationHistory";
 
 export const ORDER_UPDATES_CHANNEL_ID = "order-updates";
 export const PICKUP_REMINDERS_CHANNEL_ID = "pickup-reminders";
@@ -117,7 +118,7 @@ export async function sendInstantOrderNotification(
         ? "Cucian Anda sedang dikerjakan oleh tim PJLaundry."
         : "Kurir PJLaundry akan segera menjadwalkan penjemputan cucian Anda.";
 
-  return Notifications.scheduleNotificationAsync({
+  const identifier = await Notifications.scheduleNotificationAsync({
     content: {
       title: defaultTitle,
       body: message ?? defaultBody,
@@ -131,6 +132,17 @@ export async function sendInstantOrderNotification(
     },
     trigger: null,
   });
+
+  void appendNotificationHistory({
+    id: identifier || `order-${orderNumber}-${Date.now()}`,
+    title: defaultTitle,
+    body: message ?? defaultBody,
+    orderNumber,
+    status,
+    screen: "/order/tracking",
+  }).catch(() => undefined);
+
+  return identifier;
 }
 
 export async function scheduleQuickPickupReminder(

@@ -1,3 +1,4 @@
+import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import {
   AlertTriangle,
@@ -27,7 +28,15 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import AppGlassHeader from "../../components/common/AppGlassHeader";
+import LiquidBackdrop from "../../components/common/LiquidBackdrop";
+import ScalePressable from "../../components/common/ScalePressable";
 
 import {
   DETERGENT_OPTIONS,
@@ -61,7 +70,14 @@ export default function OrderPickupFormScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const scrollViewRef = useRef<React.ComponentRef<typeof Animated.ScrollView>>(null);
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
   const { session } = useAuth();
   const params = useLocalSearchParams<{
     serviceId?: string;
@@ -323,40 +339,38 @@ export default function OrderPickupFormScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
+    <View style={styles.safeArea}>
       <StatusBar style="dark" />
+      <LiquidBackdrop scrollY={scrollY} idPrefix="order-form" />
 
-      {/* Header Modal Form */}
-      <View style={styles.header}>
-        <View style={styles.headerTextContainer}>
-          <Text style={styles.headerTitle}>Jadwal Penjemputan</Text>
-          <Text style={styles.headerSubtitle}>
-            Langkah 1 dari 2: Isi jadwal & preferensi cuci
-          </Text>
-        </View>
-
-        {/* 
-          [MODUL 2 - Fungsi Router Lain]
-          Tombol Tutup Modal menggunakan router.dismiss()
-        */}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Tutup formulir pemesanan"
-          onPress={handleCancelOrder}
-          style={({ pressed }) => [styles.closeTouchTarget, pressed && styles.pressed]}
-        >
-          <View style={styles.closeButtonSurface}>
-            <X size={20} color={COLORS.textPrimary} />
-          </View>
-        </Pressable>
-      </View>
+      <AppGlassHeader
+        title="Jadwal Penjemputan"
+        subtitle="Langkah 1 dari 2 · Jadwal & preferensi cuci"
+        align="left"
+        scrollY={scrollY}
+        idPrefix="order-form-header"
+        rightSlot={
+          <ScalePressable
+            accessibilityRole="button"
+            accessibilityLabel="Tutup formulir pemesanan"
+            onPress={handleCancelOrder}
+            style={styles.closeTouchTarget}
+          >
+            <View style={styles.closeButtonSurface}>
+              <X size={20} color={COLORS.textPrimary} />
+            </View>
+          </ScalePressable>
+        }
+      />
 
       <KeyboardAvoidingView
         style={styles.keyboardAvoidingView}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        <ScrollView
+        <Animated.ScrollView
           ref={scrollViewRef}
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
           contentContainerStyle={[
             styles.scrollContent,
             { paddingBottom: 110 + insets.bottom },
@@ -618,7 +632,7 @@ export default function OrderPickupFormScreen() {
         <View style={styles.sectionContainer}>
           <View style={styles.sectionTitleRow}>
             <Clock size={18} color={COLORS.brandBlue} />
-            <Text style={styles.sectionTitle}>Slot Waktu Jemput (useState)</Text>
+            <Text style={styles.sectionTitle}>Slot Waktu Jemput</Text>
           </View>
           <Text style={styles.sectionSubtitle}>
             Pilih rentang jam kedatangan kurir ke lokasi Anda:
@@ -680,7 +694,7 @@ export default function OrderPickupFormScreen() {
         <View style={styles.sectionContainer}>
           <View style={styles.sectionTitleRow}>
             <Droplets size={18} color={COLORS.brandBlue} />
-            <Text style={styles.sectionTitle}>Opsi Detergen & Pewangi (useState)</Text>
+            <Text style={styles.sectionTitle}>Opsi Detergen & Pewangi</Text>
           </View>
           <Text style={styles.sectionSubtitle}>
             Pilih aroma dan formula perlindungan serat kain favorit Anda:
@@ -762,7 +776,7 @@ export default function OrderPickupFormScreen() {
           <View style={styles.calculationHeader}>
             <Sparkles size={16} color={COLORS.brandBlueDark} />
             <Text style={styles.calculationTitle}>
-              Kalkulasi Otomatis (useEffect)
+              Ringkasan Biaya
             </Text>
           </View>
           <View style={styles.calculationRow}>
@@ -796,15 +810,18 @@ export default function OrderPickupFormScreen() {
             </Text>
           </View>
         </View>
-        </ScrollView>
+        </Animated.ScrollView>
       </KeyboardAvoidingView>
 
       {/* 
-        Bottom Action Bar:
+        Bottom Action Bar (Liquid Glass):
         [MODUL 2 - push() & back()]
         Tombol untuk push() ke Ringkasan Pembayaran
       */}
-      <View
+      <BlurView
+        intensity={Platform.OS === "ios" ? 55 : 80}
+        tint="light"
+        experimentalBlurMethod="dimezisBlurView"
         style={[
           styles.bottomBar,
           { paddingBottom: Math.max(insets.bottom, 12) },
@@ -817,19 +834,20 @@ export default function OrderPickupFormScreen() {
           </Text>
         </View>
 
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel="Lanjut ke Ringkasan Pembayaran"
+          haptic="medium"
           onPress={handleProceedToSummary}
-          style={({ pressed }) => [styles.continueTouch, pressed && styles.pressed]}
+          style={styles.continueTouch}
         >
           <View style={styles.continueSurface}>
             <Text style={styles.continueText}>Lanjut Bayar</Text>
-            <ArrowRight size={18} color="#FFFFFF" />
+            <ArrowRight size={18} color={COLORS.textPrimary} />
           </View>
-        </Pressable>
-      </View>
-    </SafeAreaView>
+        </ScalePressable>
+      </BlurView>
+    </View>
   );
 }
 
@@ -868,9 +886,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 10,
     paddingBottom: 14,
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.glassSurface,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderDefault,
+    borderBottomColor: COLORS.glassBorder,
+    overflow: "hidden",
+  },
+  headerSpecular: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 1.5,
+    backgroundColor: COLORS.glassHighlight,
   },
   headerTextContainer: {
     flex: 1,
@@ -905,12 +932,12 @@ const styles = StyleSheet.create({
     gap: SPACING.base,
   },
   servicePreviewCard: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceTintedBlue,
     borderRadius: RADIUS.card,
     padding: SPACING.base,
-    borderWidth: 1,
-    borderColor: COLORS.borderDefault,
-    ...SHADOWS.subtle,
+    borderWidth: 1.2,
+    borderColor: COLORS.brandBlue,
+    ...SHADOWS.card,
   },
   servicePreviewHeader: {
     flexDirection: "row",
@@ -1003,12 +1030,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   sectionContainer: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: SPACING.base,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
-    ...SHADOWS.subtle,
+    ...SHADOWS.card,
   },
   sectionTitleRow: {
     flexDirection: "row",
@@ -1243,6 +1270,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     color: COLORS.textPrimary,
+    fontVariant: ["tabular-nums"],
   },
   freeOngkir: {
     color: COLORS.success,
@@ -1262,6 +1290,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "800",
     color: COLORS.brandBlueDark,
+    fontVariant: ["tabular-nums"],
   },
   bottomBar: {
     position: "absolute",
@@ -1273,9 +1302,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 20,
     paddingTop: 12,
-    backgroundColor: COLORS.surfacePrimary,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderDefault,
+    backgroundColor: COLORS.glassSurface,
+    borderTopWidth: 1.2,
+    borderTopColor: COLORS.glassBorder,
+    overflow: "hidden",
     ...SHADOWS.card,
   },
   bottomBarLeft: {
@@ -1290,6 +1320,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     color: COLORS.brandBlueDark,
     marginTop: 2,
+    fontVariant: ["tabular-nums"],
   },
   continueTouch: {
     minHeight: TOUCH_TARGET.min,
@@ -1298,7 +1329,7 @@ const styles = StyleSheet.create({
   continueSurface: {
     minHeight: TOUCH_TARGET.min,
     paddingHorizontal: 20,
-    backgroundColor: COLORS.brandBlueDark,
+    backgroundColor: COLORS.brandBlue,
     borderRadius: RADIUS.button,
     flexDirection: "row",
     alignItems: "center",
@@ -1311,7 +1342,7 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   continueText: {
-    color: "#FFFFFF",
+    color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: "700",
   },

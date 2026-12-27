@@ -2,7 +2,6 @@ import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import {
-  ArrowLeft,
   Building2,
   CheckCircle,
   ChevronRight,
@@ -13,6 +12,7 @@ import {
   RefreshCw,
   Search,
   Star,
+  UserRound,
   X,
 } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
@@ -30,9 +30,21 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import Animated, {
+  FadeInDown,
+  FadeOutUp,
+  LinearTransition,
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../../features/auth/AuthProvider";
+import { getProfilePreferences } from "../../features/profile/savedProfileStorage";
+import AppGlassHeader from "../../components/common/AppGlassHeader";
+import LiquidBackdrop from "../../components/common/LiquidBackdrop";
+import MainBottomNavigation from "../../components/common/MainBottomNavigation";
+import ScalePressable from "../../components/common/ScalePressable";
 import ServerHealthBadge from "../../components/common/ServerHealthBadge";
 import OutletCard from "../../components/outlets/OutletCard";
 import ReviewCard from "../../components/reviews/ReviewCard";
@@ -66,14 +78,24 @@ type FieldName = "search" | "name" | "comment";
 
 export default function OutletsAndReviewsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const params = useLocalSearchParams<{ tab?: string }>();
+  const scrollY = useSharedValue(0);
+
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
 
   // Tab State: otomatis ke "reviews" jika dipanggil dengan params tab=reviews
   const [activeTab, setActiveTab] = useState<ActiveTab>(
     params.tab === "reviews" ? "reviews" : "outlets",
   );
-  const [isFormVisible, setIsFormVisible] = useState<boolean>(true);
+  const [isFormVisible, setIsFormVisible] = useState<boolean>(
+    params.tab === "reviews",
+  );
 
   // Sync tab jika params berubah
   useEffect(() => {
@@ -111,12 +133,47 @@ export default function OutletsAndReviewsScreen() {
 
   // Form Input Ulasan Baru
   const [newCustomerName, setNewCustomerName] = useState<string>("");
+  const [savedProfileName, setSavedProfileName] = useState<string>("");
   const [newRating, setNewRating] = useState<number>(5);
   const [newComment, setNewComment] = useState<string>("");
   const [newServiceName, setNewServiceName] = useState<string>(
     "Cuci Komplit Reguler",
   );
   const [isSubmittingReview, setIsSubmittingReview] = useState<boolean>(false);
+
+  // Otomatis gunakan nama dari profil tersimpan / akun yang sedang login
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+    let active = true;
+    void getProfilePreferences(userId)
+      .then((prefs) => {
+        if (active) {
+          setSavedProfileName(prefs.fullName.trim());
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
+
+  const loggedInReviewerName = (() => {
+    if (!session?.user) return "";
+    if (savedProfileName) return savedProfileName;
+    const metaName =
+      typeof session.user.user_metadata?.full_name === "string"
+        ? session.user.user_metadata.full_name.trim()
+        : "";
+    if (metaName) return metaName;
+    const emailPrefix = (session.user.email ?? "").split("@")[0]?.trim();
+    if (emailPrefix) {
+      return emailPrefix
+        .replace(/[._-]+/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+    }
+    return "Pelanggan PJLaundry";
+  })();
 
   const availableServices = [
     "Cuci Komplit Reguler",
@@ -139,7 +196,8 @@ export default function OutletsAndReviewsScreen() {
       router.push({ pathname: "/auth", params: { redirect: "/outlets?tab=reviews" } });
       return;
     }
-    if (!newCustomerName.trim()) {
+    const effectiveCustomerName = loggedInReviewerName || newCustomerName.trim();
+    if (!effectiveCustomerName) {
       Alert.alert(
         "Nama Wajib Diisi",
         "Silakan masukkan nama Anda sebelum mengirim ulasan.",
@@ -157,7 +215,7 @@ export default function OutletsAndReviewsScreen() {
     setIsSubmittingReview(true);
 
     postReview({
-      customer_name: newCustomerName.trim(),
+      customer_name: effectiveCustomerName,
       rating: newRating,
       comment: newComment.trim(),
       service_name: newServiceName,
@@ -171,7 +229,7 @@ export default function OutletsAndReviewsScreen() {
         setIsFormVisible(false);
         Alert.alert(
           "Ulasan Terkirim!",
-          "Terima kasih telah membagikan pengalaman Anda. Data telah berhasil dikirim ke server PJLaundry.",
+          "Terima kasih telah membagikan pengalaman Anda di PJLaundry.",
         );
       })
       .catch((err: Error) => {
@@ -307,62 +365,48 @@ export default function OutletsAndReviewsScreen() {
     return (total / reviews.length).toFixed(1);
   }, [reviews]);
 
-  // Form tampil jika belum ada ulasan atau sedang dibuka; footer submit mengikuti form
+  // Form tampil jika belum ada ulasan atau sedang dibuka (tombol kirim inline di dalam form)
   const showForm = reviews.length === 0 || isFormVisible;
-  const showStickyFooter = !loading && activeTab === "reviews" && showForm;
 
   return (
-    <SafeAreaView
-      style={styles.safeArea}
-      edges={["top", "bottom", "left", "right"]}
-    >
+    <View style={styles.safeArea}>
       <Stack.Screen options={{ headerShown: false }} />
       <StatusBar style="dark" />
+      <LiquidBackdrop scrollY={scrollY} variant="warm" idPrefix="outlets" />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Kembali"
-          hitSlop={8}
-          onPress={() => router.back()}
-          style={({ pressed }) => [pressed && styles.pressed]}
-        >
-          <View style={styles.headerButtonSurface}>
-            <ArrowLeft size={20} color={COLORS.textPrimary} strokeWidth={2.2} />
-          </View>
-        </Pressable>
-
-        <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>Cabang & Ulasan</Text>
-          <Text style={styles.headerSubtitle}>PJLaundry Multi-Outlet</Text>
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Muat ulang data"
-          hitSlop={8}
-          onPress={() => loadAllData()}
-          style={({ pressed }) => [pressed && styles.pressed]}
-        >
-          <View style={styles.headerButtonSurface}>
-            <RefreshCw
-              size={18}
-              color={COLORS.brandBlueDark}
-              strokeWidth={2.2}
-            />
-          </View>
-        </Pressable>
-      </View>
+      <AppGlassHeader
+        title="Cabang & Ulasan"
+        subtitle="Temukan outlet terdekat & ulasan"
+        scrollY={scrollY}
+        idPrefix="outlets-header"
+        rightSlot={
+          <ScalePressable
+            accessibilityRole="button"
+            accessibilityLabel="Muat ulang data"
+            onPress={() => loadAllData()}
+            style={styles.headerActionTouch}
+          >
+            <View style={styles.headerButtonSurface}>
+              <RefreshCw
+                size={18}
+                color={COLORS.brandBlueDark}
+                strokeWidth={2.2}
+              />
+            </View>
+          </ScalePressable>
+        }
+      />
 
       <KeyboardAvoidingView
         style={styles.keyboardAvoidingView}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
           contentContainerStyle={[
             styles.scrollContent,
-            showStickyFooter && styles.scrollContentWithFooter,
+            { paddingBottom: 108 + insets.bottom },
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -377,6 +421,43 @@ export default function OutletsAndReviewsScreen() {
         >
           {/* Backend Health Status Badge */}
           <ServerHealthBadge health={health} loading={loading} />
+
+          {/* Tinted Overview Summary Strip */}
+          {!loading ? (
+            <View style={styles.overviewRow}>
+              <View style={[styles.overviewCard, styles.overviewBlue]}>
+                <View style={styles.overviewIconBlue}>
+                  <Building2 size={17} color={COLORS.brandBlueDark} />
+                </View>
+                <View style={styles.overviewTextCol}>
+                  <Text style={styles.overviewNumber}>{outlets.length}</Text>
+                  <Text style={styles.overviewLabel}>Cabang Outlet</Text>
+                </View>
+              </View>
+              <View style={[styles.overviewCard, styles.overviewWarm]}>
+                <View style={styles.overviewIconWarm}>
+                  <Star
+                    size={17}
+                    color={COLORS.textOnWarm}
+                    fill={COLORS.brandOrange}
+                  />
+                </View>
+                <View style={styles.overviewTextCol}>
+                  <Text style={styles.overviewNumber}>
+                    {reviews.length > 0
+                      ? (
+                          reviews.reduce((sum, r) => sum + r.rating, 0) /
+                          reviews.length
+                        ).toFixed(1)
+                      : "5.0"}
+                  </Text>
+                  <Text style={styles.overviewLabel}>
+                    {reviews.length} Ulasan
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : null}
 
           {/* Tab Switcher */}
           <View style={styles.tabContainer}>
@@ -654,16 +735,20 @@ export default function OutletsAndReviewsScreen() {
                 </View>
               ) : (
                 <View style={styles.listGap}>
-                  {filteredOutlets.map(({ outlet, distanceKm }) => (
-                    <OutletCard
+                  {filteredOutlets.map(({ outlet, distanceKm }, idx) => (
+                    <Animated.View
                       key={outlet.id}
-                      outlet={outlet}
-                      distanceLabel={
-                        distanceKm !== null
-                          ? `${formatDistanceKm(distanceKm)} dari Anda`
-                          : undefined
-                      }
-                    />
+                      entering={FadeInDown.delay(Math.min(idx, 6) * 45).duration(280)}
+                    >
+                      <OutletCard
+                        outlet={outlet}
+                        distanceLabel={
+                          distanceKm !== null
+                            ? `${formatDistanceKm(distanceKm)} dari Anda`
+                            : undefined
+                        }
+                      />
+                    </Animated.View>
                   ))}
                 </View>
               )}
@@ -727,9 +812,14 @@ export default function OutletsAndReviewsScreen() {
                 </View>
               ) : null}
 
-              {/* FORM INPUT ULASAN */}
+              {/* FORM INPUT ULASAN (accordion expand/collapse halus) */}
               {showForm ? (
-                <View style={styles.formContainer}>
+                <Animated.View
+                  entering={FadeInDown.duration(220)}
+                  exiting={FadeOutUp.duration(160)}
+                  layout={LinearTransition.springify().damping(18)}
+                  style={styles.formContainer}
+                >
                   <View style={styles.formHeader}>
                     <View style={styles.formTitleRow}>
                       <View style={styles.formIconBadge}>
@@ -765,26 +855,44 @@ export default function OutletsAndReviewsScreen() {
                   </View>
 
                   <Text style={styles.formSubtitle}>
-                    Bagikan pengalaman mencuci Anda di PJLaundry agar data
-                    ulasan masuk langsung ke server.
+                    Bagikan pengalaman mencuci Anda di PJLaundry untuk membantu pelanggan lain.
                   </Text>
 
-                  {/* Nama */}
-                  <View style={styles.formField}>
-                    <Text style={styles.inputLabel}>Nama Anda</Text>
-                    <TextInput
-                      style={[
-                        styles.inputField,
-                        focusedField === "name" && styles.inputFieldFocused,
-                      ]}
-                      placeholder="Contoh: Budi Santoso"
-                      placeholderTextColor={COLORS.textDisabled}
-                      value={newCustomerName}
-                      onChangeText={setNewCustomerName}
-                      onFocus={() => setFocusedField("name")}
-                      onBlur={() => setFocusedField(null)}
-                    />
-                  </View>
+                  {/* Identitas otomatis dari akun login (tanpa input nama manual jika sudah login) */}
+                  {session?.user ? (
+                    <View style={styles.reviewerIdentityPill}>
+                      <View style={styles.reviewerAvatarIcon}>
+                        <UserRound size={15} color={COLORS.brandBlueDark} />
+                      </View>
+                      <View style={styles.reviewerIdentityTextCol}>
+                        <Text style={styles.reviewerIdentityLabel}>
+                          Mengulas sebagai
+                        </Text>
+                        <Text
+                          style={styles.reviewerIdentityName}
+                          numberOfLines={1}
+                        >
+                          {loggedInReviewerName}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.formField}>
+                      <Text style={styles.inputLabel}>Nama Anda</Text>
+                      <TextInput
+                        style={[
+                          styles.inputField,
+                          focusedField === "name" && styles.inputFieldFocused,
+                        ]}
+                        placeholder="Contoh: Budi Santoso"
+                        placeholderTextColor={COLORS.textDisabled}
+                        value={newCustomerName}
+                        onChangeText={setNewCustomerName}
+                        onFocus={() => setFocusedField("name")}
+                        onBlur={() => setFocusedField(null)}
+                      />
+                    </View>
+                  )}
 
                   {/* Rating */}
                   <View style={styles.formField}>
@@ -879,7 +987,41 @@ export default function OutletsAndReviewsScreen() {
                       textAlignVertical="top"
                     />
                   </View>
-                </View>
+
+                  {/* Tombol kirim ulasan langsung di dalam kartu form agar tidak mengganti bottom bar */}
+                  <ScalePressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Simpan dan kirim ulasan"
+                    haptic="medium"
+                    disabled={isSubmittingReview}
+                    onPress={handleSubmitReview}
+                  >
+                    <View
+                      style={[
+                        styles.submitSurface,
+                        isSubmittingReview && styles.buttonDisabled,
+                      ]}
+                    >
+                      {isSubmittingReview ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={COLORS.textPrimary}
+                        />
+                      ) : (
+                        <>
+                          <CheckCircle
+                            size={18}
+                            color={COLORS.textPrimary}
+                            strokeWidth={2.2}
+                          />
+                          <Text style={styles.submitText}>
+                            Simpan & Kirim Ulasan
+                          </Text>
+                        </>
+                      )}
+                    </View>
+                  </ScalePressable>
+                </Animated.View>
               ) : null}
 
               {/* Filter rating (hanya jika ada ulasan) */}
@@ -974,49 +1116,23 @@ export default function OutletsAndReviewsScreen() {
                 </View>
               ) : (
                 <View style={styles.listGap}>
-                  {filteredReviews.map((review) => (
-                    <ReviewCard key={review.id} review={review} />
+                  {filteredReviews.map((review, idx) => (
+                    <Animated.View
+                      key={review.id}
+                      entering={FadeInDown.delay(Math.min(idx, 6) * 45).duration(280)}
+                    >
+                      <ReviewCard review={review} />
+                    </Animated.View>
                   ))}
                 </View>
               )}
             </View>
           ) : null}
-        </ScrollView>
+        </Animated.ScrollView>
       </KeyboardAvoidingView>
 
-      {/* Footer sticky: satu-satunya tombol kirim, hanya tampil saat form terbuka */}
-      {showStickyFooter ? (
-        <View style={styles.stickyFooterBar}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Simpan dan kirim ulasan ke API server"
-            disabled={isSubmittingReview}
-            onPress={handleSubmitReview}
-            style={({ pressed }) => [pressed && styles.pressed]}
-          >
-            <View
-              style={[
-                styles.submitSurface,
-                isSubmittingReview && styles.buttonDisabled,
-              ]}
-            >
-              {isSubmittingReview ? (
-                <ActivityIndicator size="small" color={COLORS.textOnAccent} />
-              ) : (
-                <>
-                  <CheckCircle
-                    size={18}
-                    color={COLORS.textOnAccent}
-                    strokeWidth={2.2}
-                  />
-                  <Text style={styles.submitText}>Simpan & Kirim Ulasan</Text>
-                </>
-              )}
-            </View>
-          </Pressable>
-        </View>
-      ) : null}
-    </SafeAreaView>
+      <MainBottomNavigation scrollY={scrollY} />
+    </View>
   );
 }
 
@@ -1037,19 +1153,122 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: LAYOUT.screenPadding,
     paddingVertical: SPACING.sm,
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.glassSurface,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.borderDefault,
+    borderBottomColor: COLORS.glassBorder,
+    overflow: "hidden",
   },
-  headerButtonSurface: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
+  headerSpecular: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 1.5,
+    backgroundColor: COLORS.glassHighlight,
+  },
+  overviewRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: SPACING.base,
+  },
+  overviewCard: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  overviewBlue: {
+    backgroundColor: "rgba(234, 245, 255, 0.92)",
+    borderColor: "rgba(108, 181, 240, 0.45)",
+  },
+  overviewWarm: {
+    backgroundColor: "rgba(255, 244, 229, 0.92)",
+    borderColor: "rgba(247, 206, 154, 0.65)",
+  },
+  overviewIconBlue: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: COLORS.surfacePrimary,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: RADIUS.full,
-    backgroundColor: COLORS.surfacePrimary,
+  },
+  overviewIconWarm: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: COLORS.brandYellow,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  overviewTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  overviewNumber: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: COLORS.textPrimary,
+    fontVariant: ["tabular-nums"],
+  },
+  overviewLabel: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
+    fontVariant: ["tabular-nums"],
+  },
+  headerActionTouch: {
+    minWidth: TOUCH_TARGET.min,
+    minHeight: TOUCH_TARGET.min,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reviewerIdentityPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.surfaceTintedBlue,
     borderWidth: 1,
-    borderColor: COLORS.borderDefault,
+    borderColor: "rgba(36, 118, 188, 0.16)",
+    marginBottom: SPACING.md,
+  },
+  reviewerAvatarIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfacePrimary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reviewerIdentityTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  reviewerIdentityLabel: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    fontWeight: "500",
+  },
+  reviewerIdentityName: {
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+    fontWeight: "700",
+  },
+  headerButtonSurface: {
+    width: 42,
+    height: 42,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    backgroundColor: "rgba(255, 255, 255, 0.78)",
+    borderWidth: 1,
+    borderColor: COLORS.glassBorder,
   },
   headerCenter: {
     alignItems: "center",
@@ -1070,10 +1289,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: LAYOUT.screenPadding,
     paddingTop: SPACING.base,
-    paddingBottom: 40,
-  },
-  scrollContentWithFooter: {
-    paddingBottom: 24,
+    paddingBottom: SPACING.xl,
   },
   listGap: {
     gap: SPACING.md,
@@ -1564,15 +1780,7 @@ const styles = StyleSheet.create({
     minHeight: 100,
   },
 
-  /* Footer sticky */
-  stickyFooterBar: {
-    backgroundColor: COLORS.surfacePrimary,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderDefault,
-    paddingHorizontal: LAYOUT.screenPadding,
-    paddingTop: SPACING.md,
-    paddingBottom: SPACING.md,
-  },
+  /* Tombol kirim ulasan inline di dalam kartu form */
   submitSurface: {
     minHeight: LAYOUT.controlHeight,
     flexDirection: "row",
@@ -1590,7 +1798,7 @@ const styles = StyleSheet.create({
   submitText: {
     fontSize: 16,
     fontWeight: "700",
-    color: COLORS.textOnAccent,
+    color: COLORS.textPrimary,
   },
   buttonDisabled: {
     opacity: 0.6,

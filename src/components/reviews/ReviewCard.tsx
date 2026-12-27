@@ -58,13 +58,13 @@ export default function ReviewCard({ review }: ReviewCardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.surfacePrimary,
+    backgroundColor: COLORS.surfaceCard,
     borderRadius: RADIUS.card,
     padding: SPACING.base,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
     marginBottom: SPACING.md,
-    ...SHADOWS.subtle,
+    ...SHADOWS.card,
   },
   headerRow: {
     flexDirection: "row",
@@ -92,6 +92,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: COLORS.textSecondary,
     marginTop: 1,
+    fontVariant: ["tabular-nums"],
   },
   starsContainer: {
     flexDirection: "row",
