@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "923081454311",
+    "project_id": "surya-5613f",
+    "storage_bucket": "surya-5613f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:923081454311:android:50b3a11927f48438cc6842",
+        "android_client_info": {
+          "package_name": "com.mobel.com"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCBk9FROjOWJEW3q7WOl2lXzFZ-2CDH4_U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:923081454311:android:b4e7d85d7a7dbbc7cc6842",
+        "android_client_info": {
+          "package_name": "com.pjlaundry.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCBk9FROjOWJEW3q7WOl2lXzFZ-2CDH4_U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -8,13 +8,14 @@
     "scheme": "projectmobile",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "bundleIdentifier": "com.pjlaundry.mobile",
       "buildNumber": "1"
     },
     "android": {
       "package": "com.pjlaundry.mobile",
       "versionCode": 1,
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -23,12 +24,9 @@
       },
       "predictiveBackGestureEnabled": false
     },
-    "web": {
-      "output": "static",
-      "favicon": "./assets/images/favicon.png"
-    },
     "plugins": [
       "expo-router",
+      "expo-notifications",
       [
         "expo-splash-screen",
         {
@@ -40,10 +38,29 @@
       "expo-font",
       "expo-image",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-secure-store",
+      "expo-sharing",
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Izinkan PJLaundry mengakses sensor gerak untuk menampilkan pembacaan perangkat secara langsung."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "PJLaundry memerlukan akses lokasi untuk menemukan outlet terdekat dan mengisi alamat penjemputan secara otomatis."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "fa058a3f-9f54-4fa9-829d-1f4b4b9062e5"
+      }
     }
   }
 }
