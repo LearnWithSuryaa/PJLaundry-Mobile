@@ -380,7 +380,7 @@ export default function ServiceDetailScreen() {
           {/* Stepper Counter: Perkiraan Berat Cucian (kg/pcs) */}
           <View style={styles.sectionCard}>
             <View style={styles.counterHeaderRow}>
-              <View>
+              <View style={styles.counterTextGroup}>
                 <Text style={styles.sectionTitle}>
                   Perkiraan Beban Cucian ({service.unit})
                 </Text>
@@ -570,6 +570,7 @@ export default function ServiceDetailScreen() {
                   params: {
                     serviceId: service.id,
                     quantity: quantity.toString(),
+                    speedOption,
                   },
                 })
               }
@@ -598,8 +599,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: 600,
-    alignSelf: "center",
   },
   scrollContent: {
     paddingHorizontal: 20,
@@ -816,22 +815,28 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 10,
+  },
+  counterTextGroup: {
+    flex: 1,
+    minWidth: 0,
   },
   stepperContainer: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 2,
+    flexShrink: 0,
   },
   stepperTouch: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: 36,
+    minHeight: 36,
     justifyContent: "center",
     alignItems: "center",
   },
   stepperBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 32,
+    height: 32,
+    borderRadius: 9,
     backgroundColor: COLORS.surfaceSecondary,
     alignItems: "center",
     justifyContent: "center",
@@ -845,7 +850,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "baseline",
     gap: 2,
-    minWidth: 50,
+    minWidth: 38,
     justifyContent: "center",
   },
   stepperValue: {
@@ -995,9 +1000,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    maxWidth: 600,
     width: "100%",
-    alignSelf: "center",
     gap: 14,
   },
   bottomLeft: {

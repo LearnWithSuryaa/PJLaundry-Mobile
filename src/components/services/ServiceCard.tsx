@@ -1,9 +1,21 @@
+import { Image } from "expo-image";
 import { Check, ChevronRight, Clock, Minus, Plus } from "lucide-react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import type { LaundryService } from "../../features/services/servicesData";
+import type {
+  LaundryService,
+  ServiceCategory,
+} from "../../features/services/servicesData";
 import { formatRupiah } from "../../features/services/servicesData";
 import { COLORS, RADIUS, SHADOWS } from "../../theme/tokens";
+
+const CATEGORY_IMAGES: Record<Exclude<ServiceCategory, "all">, number> = {
+  kiloan: require("../../../assets/images/service-kiloan.png"),
+  satuan: require("../../../assets/images/service-satuan.png"),
+  special: require("../../../assets/images/service-special.png"),
+};
+
+const BORDER_WIDTH = 1.5;
 
 type ServiceCardProps = {
   service: LaundryService;
@@ -20,24 +32,28 @@ export default function ServiceCard({
   service,
   isSelected,
   quantity,
+  isNarrow,
   onSelect,
   onDecreaseQuantity,
   onIncreaseQuantity,
   onViewDetail,
 }: ServiceCardProps) {
-  const ServiceIcon = service.icon;
+  const thumbnailSource =
+    CATEGORY_IMAGES[service.category] ?? CATEGORY_IMAGES.kiloan;
 
   return (
-    <View style={styles.cardContainer}>
-      <View
-        style={[
-          styles.cardSurface,
-          isSelected
-            ? styles.cardSurfaceSelected
-            : styles.cardSurfaceUnselected,
-        ]}
-      >
-        {/* Main Card Pressable */}
+    // Wrapper luar: border + shadow (tanpa overflow hidden agar shadow tampil di iOS)
+    <View
+      style={[
+        styles.cardContainer,
+        isSelected
+          ? styles.cardContainerSelected
+          : styles.cardContainerUnselected,
+      ]}
+    >
+      {/* Wrapper dalam: hanya untuk clipping isi */}
+      <View style={styles.cardSurface}>
+        {/* Area utama yang bisa dipilih */}
         <Pressable
           accessibilityRole="radio"
           accessibilityLabel={`Paket layanan ${service.name}, harga ${formatRupiah(service.price)} per ${service.unit}`}
@@ -48,37 +64,12 @@ export default function ServiceCard({
             pressed && styles.pressed,
           ]}
         >
-          {/* Card Body: 2 Columns (Icon Left, Main Content Right) */}
-          <View style={styles.cardBodyRow}>
-            {/* Left Column: Icon Tile (40x40) */}
-            <View
-              style={[
-                styles.serviceIconTile,
-                service.isExpress
-                  ? styles.iconTileExpress
-                  : isSelected
-                    ? styles.iconTileSelected
-                    : styles.iconTileDefault,
-              ]}
-            >
-              <ServiceIcon
-                size={20}
-                color={
-                  service.isExpress
-                    ? COLORS.brandOrange
-                    : isSelected
-                      ? COLORS.brandBlueDark
-                      : COLORS.brandBlue
-                }
-                strokeWidth={2.2}
-              />
-            </View>
-
-            {/* Right Column: Full-width Content */}
-            <View style={styles.mainContent}>
-              {/* Service Name & Express Badge (Right padded for absolute radio) */}
+          <View style={styles.cardTopRow}>
+            <View style={styles.headerContent}>
               <View style={styles.nameRow}>
-                <Text style={styles.serviceName}>{service.name}</Text>
+                <Text style={styles.serviceName} numberOfLines={1}>
+                  {service.name}
+                </Text>
                 {service.isExpress && (
                   <View style={styles.expressPill}>
                     <Text style={styles.expressPillText}>Kilat 24J</Text>
@@ -86,7 +77,10 @@ export default function ServiceCard({
                 )}
               </View>
 
-              {/* Price & Turnaround Duration Row */}
+              <Text style={styles.serviceTagline} numberOfLines={2}>
+                {service.tagline}
+              </Text>
+
               <View style={styles.priceMetaRow}>
                 <View style={styles.priceContainer}>
                   <Text style={styles.priceNumber}>
@@ -95,78 +89,83 @@ export default function ServiceCard({
                   <Text style={styles.priceUnit}>/{service.unit}</Text>
                 </View>
 
-                <View style={styles.metaDividerDot} />
-
                 <View style={styles.durationBadge}>
                   <Clock
-                    size={11}
+                    size={10}
                     color={COLORS.textSecondary}
                     strokeWidth={2}
                   />
                   <Text style={styles.durationText}>{service.duration}</Text>
                 </View>
               </View>
-
-              {/* Compact Service Tagline */}
-              <Text style={styles.serviceTagline}>{service.tagline}</Text>
-
-              {/* Compact Features List */}
-              <View style={styles.featuresList}>
-                {service.features.map((feature, idx) => (
-                  <View key={idx} style={styles.featureItem}>
-                    <Check
-                      size={12}
-                      color={COLORS.success}
-                      strokeWidth={2.5}
-                      style={styles.featureCheckIcon}
-                    />
-                    <Text style={styles.featureText}>{feature}</Text>
-                  </View>
-                ))}
-              </View>
-
-              {/* Action: Lihat Detail */}
-              {onViewDetail && (
-                <View style={styles.detailActionWrapper}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Lihat halaman detail paket ${service.name}`}
-                    onPress={() => onViewDetail(service)}
-                    style={({ pressed }) => [
-                      styles.detailButton,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <Text style={styles.detailButtonText}>
-                      Lihat Detail Paket
-                    </Text>
-                    <ChevronRight
-                      size={14}
-                      color={COLORS.brandBlueDark}
-                      strokeWidth={2.4}
-                    />
-                  </Pressable>
-                </View>
-              )}
             </View>
-          </View>
 
-          {/* Absolute Radio Selection Indicator (Corner Overlay) */}
-          <View
-            style={[
-              styles.radioIndicator,
-              isSelected
-                ? styles.radioIndicatorSelected
-                : styles.radioIndicatorUnselected,
-            ]}
-          >
-            {isSelected ? (
-              <Check size={12} color="#FFFFFF" strokeWidth={3} />
-            ) : null}
+            <View style={styles.visualRightColumn}>
+              <Image
+                source={thumbnailSource}
+                style={[
+                  styles.serviceThumbnail,
+                  isNarrow && styles.serviceThumbnailNarrow,
+                  service.isExpress && styles.serviceThumbnailExpress,
+                ]}
+                contentFit="cover"
+                accessibilityLabel={`Ilustrasi paket ${service.name}`}
+              />
+              <View
+                style={[
+                  styles.radioIndicator,
+                  isSelected
+                    ? styles.radioIndicatorSelected
+                    : styles.radioIndicatorUnselected,
+                ]}
+              >
+                {isSelected ? (
+                  <Check size={10} color="#FFFFFF" strokeWidth={3} />
+                ) : null}
+              </View>
+            </View>
           </View>
         </Pressable>
 
-        {/* Balanced Selected Footer */}
+        {/* Bagian bawah: chip fitur di kiri, tombol detail di kanan */}
+        <View style={styles.cardBottomSection}>
+          <View style={styles.featuresWrap}>
+            {service.features.slice(0, 2).map((feature, idx) => (
+              <View key={idx} style={styles.featureChip}>
+                <Check size={11} color={COLORS.success} strokeWidth={2.6} />
+                <Text style={styles.featureChipText} numberOfLines={1}>
+                  {feature}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          {onViewDetail && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Lihat halaman detail paket ${service.name}`}
+              hitSlop={8}
+              onPress={() => onViewDetail(service)}
+              style={({ pressed }) => [
+                styles.detailButtonTouch,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={styles.detailButtonSurface}>
+                <Text style={styles.detailButtonText} numberOfLines={1}>
+                  Detail
+                </Text>
+                <ChevronRight
+                  size={12}
+                  color={COLORS.brandBlueDark}
+                  strokeWidth={2.5}
+                />
+              </View>
+            </Pressable>
+          )}
+        </View>
+
+        {/* Footer saat dipilih */}
         {isSelected && (
           <View style={styles.selectedFooter}>
             <View style={styles.selectedPriceInfo}>
@@ -261,19 +260,15 @@ export default function ServiceCard({
 const styles = StyleSheet.create({
   cardContainer: {
     width: "100%",
-  },
-  cardSurface: {
-    backgroundColor: COLORS.surfacePrimary,
     borderRadius: RADIUS.card,
-    overflow: "hidden",
+    backgroundColor: COLORS.surfacePrimary,
+    borderWidth: BORDER_WIDTH, // sama untuk selected/unselected -> tanpa layout shift
   },
-  cardSurfaceUnselected: {
-    borderWidth: 1,
+  cardContainerUnselected: {
     borderColor: COLORS.borderDefault,
     ...SHADOWS.subtle,
   },
-  cardSurfaceSelected: {
-    borderWidth: 2,
+  cardContainerSelected: {
     borderColor: COLORS.brandBlue,
     shadowColor: COLORS.brandBlueDark,
     shadowOffset: { width: 0, height: 4 },
@@ -281,65 +276,69 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 3,
   },
+  cardSurface: {
+    borderRadius: RADIUS.card - BORDER_WIDTH,
+    overflow: "hidden",
+  },
   cardMainPressable: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 16,
     width: "100%",
-    position: "relative",
   },
-  cardBodyRow: {
+  cardTopRow: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-  },
-  serviceIconTile: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.input,
     alignItems: "center",
-    justifyContent: "center",
+    gap: 12,
+    minHeight: 100,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  visualRightColumn: {
+    position: "relative",
     flexShrink: 0,
-    marginTop: 1,
   },
-  iconTileDefault: {
+  serviceThumbnail: {
+    width: 72,
+    height: 60,
+    borderRadius: 10,
     backgroundColor: COLORS.brandBlueSoft,
   },
-  iconTileSelected: {
-    backgroundColor: COLORS.brandBlueSoft,
+  serviceThumbnailNarrow: {
+    width: 60,
+    height: 52,
   },
-  iconTileExpress: {
-    backgroundColor: COLORS.brandOrangeSoft,
+  serviceThumbnailExpress: {
+    borderWidth: 1.5,
+    borderColor: COLORS.brandOrange,
   },
-  mainContent: {
+  headerContent: {
     flex: 1,
     minWidth: 0,
+    gap: 3,
   },
   nameRow: {
     flexDirection: "row",
     alignItems: "center",
-    flexWrap: "wrap",
     gap: 6,
-    paddingRight: 28,
   },
   serviceName: {
+    flexShrink: 1,
     color: COLORS.textPrimary,
-    fontSize: 16,
+    fontSize: 14.5,
     fontWeight: "700",
-    lineHeight: 21,
+    lineHeight: 18,
     letterSpacing: -0.2,
   },
   expressPill: {
+    flexShrink: 0,
     backgroundColor: COLORS.brandOrangeSoft,
-    paddingHorizontal: 7,
-    paddingVertical: 1.5,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
     borderRadius: RADIUS.full,
     borderWidth: 1,
     borderColor: COLORS.brandOrange,
   },
   expressPillText: {
     color: COLORS.textOnWarm,
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: "700",
   },
   priceMetaRow: {
@@ -347,7 +346,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 3,
+    marginTop: 2,
   },
   priceContainer: {
     flexDirection: "row",
@@ -355,25 +354,19 @@ const styles = StyleSheet.create({
   },
   priceNumber: {
     color: COLORS.brandBlueDark,
-    fontSize: 15,
+    fontSize: 13.5,
     fontWeight: "700",
     letterSpacing: -0.2,
   },
   priceUnit: {
     color: COLORS.textSecondary,
-    fontSize: 12,
+    fontSize: 10.5,
     fontWeight: "500",
-  },
-  metaDividerDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 1.5,
-    backgroundColor: COLORS.textDisabled,
   },
   durationBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3.5,
+    gap: 3,
     backgroundColor: COLORS.surfaceSecondary,
     paddingHorizontal: 6,
     paddingVertical: 1.5,
@@ -381,62 +374,73 @@ const styles = StyleSheet.create({
   },
   durationText: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "600",
   },
   serviceTagline: {
     color: COLORS.textSecondary,
-    fontSize: 12.5,
-    lineHeight: 17,
-    marginTop: 5,
+    fontSize: 11.5,
+    lineHeight: 15,
   },
-  featuresList: {
-    marginTop: 7,
-    gap: 4,
-  },
-  featureItem: {
+  cardBottomSection: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderDefault,
+  },
+  featuresWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
     gap: 6,
   },
-  featureCheckIcon: {
-    marginTop: 2.5,
-    flexShrink: 0,
-  },
-  featureText: {
-    color: COLORS.textPrimary,
-    fontSize: 12.5,
-    lineHeight: 17,
-    flex: 1,
-  },
-  detailActionWrapper: {
-    marginTop: 10,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  detailButton: {
+  featureChip: {
+    flexShrink: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
+    backgroundColor: COLORS.bgPrimary,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+  },
+  featureChipText: {
+    flexShrink: 1,
+    color: COLORS.textPrimary,
+    fontSize: 10.5,
+    fontWeight: "600",
+  },
+  detailButtonTouch: {
+    flexShrink: 0,
+  },
+  detailButtonSurface: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
     paddingVertical: 6,
     paddingHorizontal: 10,
-    borderRadius: RADIUS.sm,
+    borderRadius: RADIUS.full,
     backgroundColor: COLORS.brandBlueSoft,
-    borderWidth: 1,
-    borderColor: "#D6E9FA",
   },
   detailButtonText: {
     color: COLORS.brandBlueDark,
-    fontSize: 12,
+    fontSize: 10.5,
     fontWeight: "700",
   },
   radioIndicator: {
     position: "absolute",
-    top: 16,
-    right: 16,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    top: -6,
+    right: -6,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -453,8 +457,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     backgroundColor: COLORS.brandBlueSoft,
     borderTopWidth: 1,
     borderTopColor: "#D6E9FA",
@@ -466,25 +470,25 @@ const styles = StyleSheet.create({
   },
   footerLabel: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: "500",
   },
   subtotalHighlight: {
     color: COLORS.brandBlueDark,
-    fontSize: 16,
+    fontSize: 14.5,
     fontWeight: "700",
     marginTop: 1,
   },
   minOrderHint: {
     color: COLORS.textSecondary,
-    fontSize: 10.5,
-    marginTop: 2,
+    fontSize: 10,
+    marginTop: 1,
   },
   maxOrderHint: {
     color: COLORS.warning,
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: "600",
-    marginTop: 2,
+    marginTop: 1,
   },
   stepperContainer: {
     flexDirection: "row",
@@ -492,15 +496,15 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   stepperTouchTarget: {
-    minWidth: 44,
-    minHeight: 44,
+    minWidth: 36,
+    minHeight: 36,
     alignItems: "center",
     justifyContent: "center",
   },
   stepperButtonSurface: {
-    width: 34,
-    height: 34,
-    borderRadius: 9,
+    width: 30,
+    height: 30,
+    borderRadius: 8,
     backgroundColor: COLORS.surfacePrimary,
     alignItems: "center",
     justifyContent: "center",
@@ -519,17 +523,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "baseline",
     gap: 2,
-    minWidth: 46,
+    minWidth: 38,
     justifyContent: "center",
   },
   stepperNumber: {
     color: COLORS.textPrimary,
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: "700",
   },
   stepperUnit: {
     color: COLORS.textSecondary,
-    fontSize: 11.5,
+    fontSize: 10.5,
     fontWeight: "600",
   },
   pressed: {

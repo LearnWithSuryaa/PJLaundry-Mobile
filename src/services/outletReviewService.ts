@@ -148,41 +148,24 @@ export async function fetchOutlets(): Promise<Outlet[]> {
  * agar UI menampilkan form input ulasan
  */
 export async function fetchCustomerReviews(): Promise<Review[]> {
-  const url = `${API_BASE_URL}/reviews`;
-
-  return fetch(url, {
-    method: "GET",
-    headers: {
-      Accept: "application/json",
-    },
-  })
-    .then((response) => {
-      if (!response.ok) {
-        throw new Error(`Gagal mengambil ulasan: HTTP ${response.status}`);
-      }
-      return response.json();
-    })
-    .then((result: ApiResponse<Review[]>) => {
-      // Jika data kosong → kembalikan [] agar UI tampilkan form tulis ulasan
-      if (!result.data || result.data.length === 0) {
-        return [];
-      }
-
-      // 2. Mapping ke Object Interface Review
-      return result.data.map((item) => ({
-        id: String(item.id),
-        customer_name: String(item.customer_name || "Pelanggan Setia"),
-        rating: Number(item.rating || 5),
-        comment: String(item.comment || ""),
-        service_name: item.service_name ? String(item.service_name) : undefined,
-        created_at: String(item.created_at || new Date().toISOString()),
-        avatar_url: item.avatar_url,
-      }));
-    })
-    .catch((error: Error) => {
-      console.warn("[fetchCustomerReviews] Error:", error.message);
-      throw error;
+  const reviews: Review[] = [];
+  let page = 1;
+  let totalPages = 1;
+  do {
+    const response = await fetch(`${API_BASE_URL}/reviews?page=${page}&limit=50`, {
+      headers: { Accept: "application/json" },
     });
+    if (!response.ok) throw new Error("Ulasan tidak dapat dimuat.");
+    const result = await response.json() as ApiResponse<Review[]> & { meta?: { totalPages?: number } };
+    if (!result.success || !Array.isArray(result.data)) throw new Error(result.message);
+    reviews.push(...result.data.map((item) => ({
+      ...item,
+      customer_name: item.customer_name || "Pelanggan Setia",
+    })));
+    totalPages = result.meta?.totalPages ?? 1;
+    page++;
+  } while (page <= totalPages);
+  return reviews;
 }
 
 /**
@@ -198,7 +181,7 @@ export interface NewReviewPayload {
   service_name?: string;
 }
 
-export async function postReview(payload: NewReviewPayload): Promise<Review> {
+export async function postReview(payload: NewReviewPayload, accessToken: string): Promise<Review> {
   // 6. Validasi input menggunakan Promise.reject() sebelum mengirim ke API
   return new Promise<NewReviewPayload>((resolve, reject) => {
     if (!payload.customer_name.trim()) {
@@ -221,6 +204,7 @@ export async function postReview(payload: NewReviewPayload): Promise<Review> {
       return fetch(`${API_BASE_URL}/reviews`, {
         method: "POST",
         headers: {
+          Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
           Accept: "application/json",
         },

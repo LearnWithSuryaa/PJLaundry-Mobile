@@ -1,3 +1,4 @@
+import { Image } from "expo-image";
 import { Clock, Search, ShieldCheck, X } from "lucide-react-native";
 import {
   Pressable,
@@ -5,6 +6,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -30,26 +32,40 @@ export default function ServiceSearchFilter({
   onSelectCategory,
   services,
 }: ServiceSearchFilterProps) {
+  const { width } = useWindowDimensions();
+  const isCompactWidth = width < 360;
+
   return (
     <View style={styles.container}>
-      {/* Hero Context Banner with Brand Accent */}
+      {/* Hero Context Banner with Brand Visual Asset */}
       <View style={styles.heroCard}>
-        <View style={styles.heroTextGroup}>
-          <Text style={styles.heroTitle}>Pilihan Perawatan Cucian</Text>
-          <Text style={styles.heroDescription}>
-            Pilih paket sesuai jenis kain, tentukan estimasi beban, dan kurir kami
-            siap menjemput langsung ke alamatmu.
-          </Text>
+        <View style={[styles.heroTopRow, isCompactWidth && styles.heroTopRowCompact]}>
+          <View style={styles.heroTextGroup}>
+            <Text style={styles.heroTitle}>Pilihan Perawatan Cucian</Text>
+            <Text style={styles.heroDescription}>
+              Pilih paket sesuai jenis kain, atur estimasi berat, dan kurir siap
+              menjemput ke alamatmu.
+            </Text>
+          </View>
+
+          <Image
+            source={require("../../../assets/images/hero-laundry.png")}
+            style={[
+              styles.heroIllustration,
+              isCompactWidth && styles.heroIllustrationCompact,
+            ]}
+            contentFit="cover"
+            accessibilityLabel="Ilustrasi layanan cuci dan antar jemput PJLaundry"
+          />
         </View>
 
         <View style={styles.guaranteeRow}>
           <View style={styles.guaranteeItem}>
-            <ShieldCheck size={16} color={COLORS.brandBlue} />
+            <ShieldCheck size={14} color={COLORS.brandBlueDark} />
             <Text style={styles.guaranteeText}>Garansi Bersih & Higienis</Text>
           </View>
-          <View style={styles.guaranteeDot} />
           <View style={styles.guaranteeItem}>
-            <Clock size={16} color={COLORS.brandOrange} />
+            <Clock size={14} color={COLORS.warning} />
             <Text style={styles.guaranteeText}>Antar Jemput Terjadwal</Text>
           </View>
         </View>
@@ -142,49 +158,72 @@ const styles = StyleSheet.create({
   heroCard: {
     backgroundColor: COLORS.surfacePrimary,
     borderRadius: RADIUS.card,
-    padding: 18,
+    padding: 16,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
     ...SHADOWS.subtle,
   },
-  heroTextGroup: {
+  heroTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
     marginBottom: 14,
+  },
+  heroTopRowCompact: {
+    flexDirection: "column-reverse",
+    alignItems: "stretch",
+  },
+  heroTextGroup: {
+    flex: 1,
+    minWidth: 0,
+  },
+  heroIllustration: {
+    width: 92,
+    height: 68,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.brandBlueSoft,
+    flexShrink: 0,
+  },
+  heroIllustrationCompact: {
+    width: "100%",
+    height: 120,
   },
   heroTitle: {
     color: COLORS.textPrimary,
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: "700",
-    lineHeight: 26,
+    lineHeight: 24,
     letterSpacing: -0.3,
   },
   heroDescription: {
     color: COLORS.textSecondary,
-    fontSize: 14,
-    lineHeight: 21,
-    marginTop: 6,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 4,
   },
   guaranteeRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: COLORS.borderDefault,
-    gap: 10,
+    gap: 8,
   },
   guaranteeItem: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-  },
-  guaranteeDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: COLORS.borderDefault,
+    backgroundColor: COLORS.bgPrimary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
   },
   guaranteeText: {
     color: COLORS.textPrimary,
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: "600",
   },
   searchWrapper: {

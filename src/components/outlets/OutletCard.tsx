@@ -1,4 +1,4 @@
-import { Clock, ExternalLink, MapPin, Phone } from "lucide-react-native";
+import { Building2, Clock, ExternalLink, MapPin, Phone } from "lucide-react-native";
 import { Alert, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 
 import type { Outlet } from "../../types/api";
@@ -6,10 +6,11 @@ import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme/tokens";
 
 interface OutletCardProps {
   outlet: Outlet;
+  distanceLabel?: string;
   onSelect?: (outlet: Outlet) => void;
 }
 
-export default function OutletCard({ outlet, onSelect }: OutletCardProps) {
+export default function OutletCard({ outlet, distanceLabel, onSelect }: OutletCardProps) {
   const handleCall = () => {
     const cleanPhone = outlet.phone.replace(/[^0-9+]/g, "");
     Linking.openURL(`tel:${cleanPhone}`).catch(() => {
@@ -26,10 +27,18 @@ export default function OutletCard({ outlet, onSelect }: OutletCardProps) {
 
   return (
     <View style={styles.card}>
-      {/* Top Header: Nama Cabang & Badge Aktif */}
-      <View style={styles.headerRow}>
+      {/* Top Header: Info Left + Visual Anchor Right (Mirrors heroCard) */}
+      <View style={styles.topRow}>
         <View style={styles.nameContainer}>
-          <Text style={styles.outletName}>{outlet.name}</Text>
+          <Text style={styles.outletName} numberOfLines={1}>
+            {outlet.name}
+          </Text>
+          <View style={styles.infoRow}>
+            <MapPin size={13} color={COLORS.brandBlueDark} style={styles.iconMargin} />
+            <Text style={styles.addressText} numberOfLines={2}>
+              {outlet.address}
+            </Text>
+          </View>
           <View style={styles.badgeRow}>
             <View style={[styles.statusBadge, outlet.is_active ? styles.badgeActive : styles.badgeInactive]}>
               <View style={[styles.statusDot, outlet.is_active ? styles.dotGreen : styles.dotGray]} />
@@ -37,28 +46,29 @@ export default function OutletCard({ outlet, onSelect }: OutletCardProps) {
                 {outlet.is_active ? "Buka Sekarang" : "Tutup Sementara"}
               </Text>
             </View>
+            {distanceLabel ? (
+              <View style={styles.distanceBadge}>
+                <Text style={styles.distanceBadgeText}>{distanceLabel}</Text>
+              </View>
+            ) : null}
           </View>
+        </View>
+
+        <View style={styles.outletVisualTile}>
+          <Building2 size={24} color={COLORS.brandBlueDark} />
         </View>
       </View>
 
-      {/* Address */}
-      <View style={styles.infoRow}>
-        <MapPin size={16} color={COLORS.brandBlueDark} style={styles.iconMargin} />
-        <Text style={styles.addressText}>{outlet.address}</Text>
-      </View>
-
-      {/* Opening Hours */}
-      <View style={styles.infoRow}>
-        <Clock size={16} color={COLORS.textSecondary} style={styles.iconMargin} />
-        <Text style={styles.detailText}>
-          Jam Operasional: {outlet.opening_hours}
-        </Text>
-      </View>
-
-      {/* Phone Contact */}
-      <View style={styles.infoRow}>
-        <Phone size={16} color={COLORS.textSecondary} style={styles.iconMargin} />
-        <Text style={styles.detailText}>{outlet.phone}</Text>
+      {/* Divider + Pill Metadata Row (Mirrors guaranteeRow) */}
+      <View style={styles.metaPillsRow}>
+        <View style={styles.metaPill}>
+          <Clock size={12} color={COLORS.textSecondary} />
+          <Text style={styles.metaPillText}>{outlet.opening_hours}</Text>
+        </View>
+        <View style={styles.metaPill}>
+          <Phone size={12} color={COLORS.textSecondary} />
+          <Text style={styles.metaPillText}>{outlet.phone}</Text>
+        </View>
       </View>
 
       {/* Action Buttons */}
@@ -66,21 +76,29 @@ export default function OutletCard({ outlet, onSelect }: OutletCardProps) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Telepon outlet ${outlet.name}`}
-          style={({ pressed }) => [styles.actionButton, styles.callButton, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.actionTouch, pressed && styles.pressed]}
           onPress={handleCall}
         >
-          <Phone size={15} color={COLORS.brandBlueDark} />
-          <Text style={styles.callButtonText}>Hubungi Outlet</Text>
+          <View style={[styles.actionButton, styles.callButton]}>
+            <Phone size={15} color={COLORS.brandBlueDark} />
+            <Text style={styles.callButtonText} numberOfLines={1}>
+              Hubungi Outlet
+            </Text>
+          </View>
         </Pressable>
 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Buka rute peta ke ${outlet.name}`}
-          style={({ pressed }) => [styles.actionButton, styles.mapsButton, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.actionTouch, pressed && styles.pressed]}
           onPress={handleOpenMaps}
         >
-          <ExternalLink size={15} color={COLORS.textOnAccent} />
-          <Text style={styles.mapsButtonText}>Buka di Maps</Text>
+          <View style={[styles.actionButton, styles.mapsButton]}>
+            <ExternalLink size={15} color={COLORS.textOnAccent} />
+            <Text style={styles.mapsButtonText} numberOfLines={1}>
+              Buka di Maps
+            </Text>
+          </View>
         </Pressable>
       </View>
     </View>
@@ -97,11 +115,50 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.md,
     ...SHADOWS.subtle,
   },
-  headerRow: {
-    marginBottom: SPACING.sm,
+  topRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    marginBottom: 12,
   },
   nameContainer: {
+    flex: 1,
+    minWidth: 0,
     gap: 4,
+  },
+  outletVisualTile: {
+    width: 56,
+    height: 56,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.brandBlueSoft,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  metaPillsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderDefault,
+  },
+  metaPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.bgPrimary,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+  },
+  metaPillText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.textPrimary,
   },
   outletName: {
     fontSize: 16,
@@ -110,7 +167,21 @@ const styles = StyleSheet.create({
   },
   badgeRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6,
     marginTop: 2,
+  },
+  distanceBadge: {
+    backgroundColor: COLORS.brandBlueSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+  },
+  distanceBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
   },
   statusBadge: {
     flexDirection: "row",
@@ -175,9 +246,13 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.borderDefault,
   },
+  actionTouch: {
+    flex: 1,
+    minHeight: 44,
+  },
   actionButton: {
     flex: 1,
-    height: 40,
+    minHeight: 44,
     borderRadius: RADIUS.button,
     flexDirection: "row",
     alignItems: "center",

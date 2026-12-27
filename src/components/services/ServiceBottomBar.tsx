@@ -79,10 +79,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 16,
-    maxWidth: 600,
+    gap: 12,
     width: "100%",
-    alignSelf: "center",
   },
   summaryLeft: {
     flex: 1,

@@ -1,6 +1,6 @@
 import { Stack, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
 import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Pressable,
   ScrollView,
@@ -9,22 +9,32 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
 import ServiceBottomBar from "../../components/services/ServiceBottomBar";
 import ServiceCard from "../../components/services/ServiceCard";
 import ServiceHeader from "../../components/services/ServiceHeader";
 import ServiceSearchFilter from "../../components/services/ServiceSearchFilter";
-import type {
-  LaundryService,
-  ServiceCategory,
-} from "../../features/services/servicesData";
 import {
   getPromos,
   getServices,
   type LaundryPromo,
 } from "../../features/services/servicesApi";
-import { COLORS, LAYOUT, RADIUS, SHADOWS, SPACING, TOUCH_TARGET } from "../../theme/tokens";
+import type {
+  LaundryService,
+  ServiceCategory,
+} from "../../features/services/servicesData";
+import {
+  COLORS,
+  LAYOUT,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  TOUCH_TARGET,
+} from "../../theme/tokens";
 
 export default function ServicesCatalogScreen() {
   const router = useRouter();
@@ -37,14 +47,14 @@ export default function ServicesCatalogScreen() {
     useState<ServiceCategory>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(
-    "kiloan-komplit"
+    "kiloan-komplit",
   );
   const [quantity, setQuantity] = useState<number>(3);
   const [services, setServices] = useState<LaundryService[]>([]);
   const [promos, setPromos] = useState<LaundryPromo[]>([]);
+  const [selectedPromoCode, setSelectedPromoCode] = useState<string>("");
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
-
 
   const loadCatalog = useCallback(() => {
     setIsLoadingCatalog(true);
@@ -125,9 +135,7 @@ export default function ServicesCatalogScreen() {
     setQuantity((prev) => Math.min(selectedService.maxOrder, prev + 1));
   };
 
-  const estimatedTotal = selectedService
-    ? selectedService.price * quantity
-    : 0;
+  const estimatedTotal = selectedService ? selectedService.price * quantity : 0;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
@@ -147,16 +155,51 @@ export default function ServicesCatalogScreen() {
         >
           {promos.length > 0 ? (
             <View style={styles.promoSection}>
-              <Text style={styles.promoHeading}>Promo yang tersedia</Text>
-              {promos.map((promo) => (
-                <View key={promo.id} style={styles.promoCard}>
-                  <Text style={styles.promoCode}>{promo.code}</Text>
-                  <Text style={styles.promoTitle}>{promo.title}</Text>
-                  <Text style={styles.promoDescription}>
-                    {promo.description}
-                  </Text>
-                </View>
-              ))}
+              <Text style={styles.promoHeading}>Promo Tersedia</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.promoScroll}
+              >
+                {promos.map((promo) => {
+                  const isPromoSelected = selectedPromoCode === promo.code;
+                  return (
+                    <Pressable
+                      key={promo.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Pilih promo ${promo.code}`}
+                      onPress={() =>
+                        setSelectedPromoCode((prev) =>
+                          prev === promo.code ? "" : promo.code,
+                        )
+                      }
+                      style={({ pressed }) => [pressed && styles.pressed]}
+                    >
+                      <View
+                        style={[
+                          styles.promoCard,
+                          isPromoSelected && styles.promoCardSelected,
+                        ]}
+                      >
+                        <View style={styles.promoTopRow}>
+                          <View style={styles.promoCodePill}>
+                            <Text style={styles.promoCode}>{promo.code}</Text>
+                          </View>
+                          <Text style={styles.promoSelectLabel}>
+                            {isPromoSelected ? "Dipilih ✓" : "Pakai Promo"}
+                          </Text>
+                        </View>
+                        <Text style={styles.promoTitle} numberOfLines={1}>
+                          {promo.title}
+                        </Text>
+                        <Text style={styles.promoDescription} numberOfLines={2}>
+                          {promo.description}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </View>
           ) : null}
 
@@ -200,9 +243,9 @@ export default function ServicesCatalogScreen() {
                       Layanan Tidak Ditemukan
                     </Text>
                     <Text style={styles.emptySubtitle}>
-                      Tidak ada paket cucian yang cocok dengan kata kunci
-                      &quot;{searchQuery}&quot;. Coba gunakan kata kunci lain
-                      atau reset filter.
+                      Tidak ada paket cucian yang cocok dengan kata kunci &quot;
+                      {searchQuery}&quot;. Coba gunakan kata kunci lain atau
+                      reset filter.
                     </Text>
                     <Pressable
                       accessibilityRole="button"
@@ -254,6 +297,7 @@ export default function ServicesCatalogScreen() {
                 params: {
                   serviceId: selectedService.id,
                   quantity: quantity.toString(),
+                  promoCode: selectedPromoCode,
                 },
               })
             }
@@ -272,8 +316,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: 600,
-    alignSelf: "center",
   },
   scrollContent: {
     paddingHorizontal: LAYOUT.screenPadding,
@@ -285,37 +327,67 @@ const styles = StyleSheet.create({
   },
   promoSection: {
     gap: SPACING.sm,
-    marginBottom: SPACING.lg,
+    marginBottom: SPACING.base,
   },
   promoHeading: {
     color: COLORS.textPrimary,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "700",
   },
+  promoScroll: {
+    gap: SPACING.sm + 2,
+    paddingRight: SPACING.xs,
+  },
   promoCard: {
+    width: 264,
     backgroundColor: COLORS.brandOrangeSoft,
     borderRadius: RADIUS.card,
     borderWidth: 1,
     borderColor: COLORS.brandOrange,
-    padding: SPACING.base,
+    padding: 14,
+  },
+  promoCardSelected: {
+    borderWidth: 2,
+    borderColor: COLORS.brandBlueDark,
+    backgroundColor: COLORS.brandBlueSoft,
+  },
+  promoTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  promoSelectLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
+  },
+  promoCodePill: {
+    alignSelf: "flex-start",
+    backgroundColor: COLORS.surfacePrimary,
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: COLORS.brandOrange,
   },
   promoCode: {
     color: COLORS.textOnWarm,
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 11,
+    fontWeight: "800",
     letterSpacing: 0.4,
   },
   promoTitle: {
     color: COLORS.textPrimary,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "700",
-    marginTop: SPACING.xs,
+    marginTop: SPACING.sm,
   },
   promoDescription: {
     color: COLORS.textSecondary,
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: SPACING.xs,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 3,
   },
   statusState: {
     alignItems: "center",

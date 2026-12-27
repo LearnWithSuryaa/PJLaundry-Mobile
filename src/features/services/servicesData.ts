@@ -22,6 +22,7 @@ export type PickupDateOption = {
   dayLabel: string;
   dateLabel: string;
   fullDescription: string;
+  isoDate: string;
 };
 
 export type PickupTimeOption = {
@@ -72,7 +73,7 @@ export const isSlotAvailable = (
 ): boolean => {
   // Hanya tanggal 'today' yang menerapkan batasan cut-off waktu lampau
   if (dateId !== "today") return true;
-  const currentHour = new Date().getHours();
+  const currentHour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
   return currentHour < slot.cutOffHour;
 };
 
@@ -91,7 +92,11 @@ export const getUpcomingPickupDates = (): PickupDateOption[] => {
     "Nov",
     "Des",
   ];
-  const now = new Date();
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (name: string) => parts.find((p) => p.type === name)?.value ?? "";
+  const now = new Date(`${part("year")}-${part("month")}-${part("day")}T00:00:00Z`);
 
   const createOption = (
     offsetDays: number,
@@ -99,13 +104,14 @@ export const getUpcomingPickupDates = (): PickupDateOption[] => {
     dayLabel: string,
   ): PickupDateOption => {
     const targetDate = new Date(now);
-    targetDate.setDate(now.getDate() + offsetDays);
-    const dateString = `${targetDate.getDate()} ${monthNames[targetDate.getMonth()]}`;
+    targetDate.setUTCDate(now.getUTCDate() + offsetDays);
+    const dateString = `${targetDate.getUTCDate()} ${monthNames[targetDate.getUTCMonth()]}`;
     return {
       id,
       dayLabel,
       dateLabel: dateString,
       fullDescription: `${dayLabel}, ${dateString}`,
+      isoDate: targetDate.toISOString().slice(0, 10),
     };
   };
 
