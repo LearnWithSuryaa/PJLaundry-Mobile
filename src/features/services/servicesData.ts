@@ -77,6 +77,25 @@ export const isSlotAvailable = (
   return currentHour < slot.cutOffHour;
 };
 
+export const hasAnySlotAvailable = (dateId: string): boolean =>
+  PICKUP_TIME_SLOTS.some((slot) => isSlotAvailable(slot, dateId));
+
+export const formatPickupDate = (isoDate?: string): string => {
+  if (!isoDate) return "Belum tersedia";
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return isoDate;
+  const date = new Date(
+    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
+  );
+  if (Number.isNaN(date.getTime())) return isoDate;
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(date);
+};
+
 export const getUpcomingPickupDates = (): PickupDateOption[] => {
   const monthNames = [
     "Jan",

@@ -356,6 +356,7 @@ export default function OrderHistoryScreen() {
                         status: order.status,
                         serviceName: itemName,
                         quantity: itemQuantity ?? "1 unit",
+                        pickupDate: order.pickup_date ?? "",
                         slotName: matchedSlot?.slotName ?? order.pickup_slot ?? "Jadwal Terpilih",
                         slotHours: matchedSlot?.hours ?? "-",
                         detergentName: firstItem?.notes ?? "Formula Standar",

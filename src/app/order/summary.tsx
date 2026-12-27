@@ -2,6 +2,8 @@ import * as Haptics from "expo-haptics";
 import {
   ArrowLeft,
   Banknote,
+  Building2,
+  Calendar,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -12,10 +14,11 @@ import {
   Tag,
   X,
 } from "lucide-react-native";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -28,6 +31,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import {
   DETERGENT_OPTIONS,
+  formatPickupDate,
   formatRupiah,
   PICKUP_TIME_SLOTS,
 } from "../../features/services/servicesData";
@@ -55,6 +59,7 @@ import { COLORS, RADIUS, SHADOWS, SPACING, TOUCH_TARGET } from "../../theme/toke
 
 export default function OrderSummaryScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { session, signOut } = useAuth();
   const params = useLocalSearchParams<{
@@ -136,15 +141,7 @@ export default function OrderSummaryScreen() {
   const [quoteRevision, setQuoteRevision] = useState(0);
   const submittingRef = useRef(false);
   const [hasPendingCheckout, setHasPendingCheckout] = useState(false);
-  useFocusEffect(useCallback(() => {
-    let mounted = true;
-    if (session?.user.id) {
-      getPendingCheckout(session.user.id).then((pending) => {
-        if (mounted) setHasPendingCheckout(!!pending);
-      }).catch(() => undefined);
-    }
-    return () => { mounted = false; };
-  }, [session]));
+  const [isCheckingPending, setIsCheckingPending] = useState(false);
   const activePromo = useMemo(() => {
     const code = appliedPromoCode.trim().toUpperCase();
     return promos.find((item) => item.code.toUpperCase() === code) ?? null;
@@ -194,12 +191,49 @@ export default function OrderSummaryScreen() {
     return () => { current = false; };
   }, [checkout, quoteKey, quoteRevision, session?.access_token]);
   const price = quote?.key === quoteKey ? quote.price : null;
-  const baseSubtotal = (price?.service_subtotal ?? 0) + (price?.express_fee ?? 0);
-  const initialDeliveryFee = price?.delivery_fee ?? 0;
-  const initialDetergentFee = price?.detergent_fee ?? 0;
+  const isQuoting = Boolean(
+    checkout &&
+      session?.access_token &&
+      quote?.key !== quoteKey &&
+      quoteError?.key !== quoteKey,
+  );
+  const isExpressUpgrade =
+    params.speedOption === "express" &&
+    Boolean(selectedService) &&
+    !selectedService?.isExpress;
+  const fallbackSubtotal = selectedService
+    ? (selectedService.price + (isExpressUpgrade ? 5000 : 0)) * quantity
+    : 0;
+  const fallbackDeliveryFee =
+    selectedService ? (fallbackSubtotal >= 30000 ? 0 : 5000) : 0;
+  const fallbackDetergentFee = selectedDetergent.extraPrice;
+  const baseSubtotal = price
+    ? price.service_subtotal + price.express_fee
+    : fallbackSubtotal;
+  const initialDeliveryFee = price ? price.delivery_fee : fallbackDeliveryFee;
+  const initialDetergentFee = price
+    ? price.detergent_fee
+    : fallbackDetergentFee;
   const promoDiscount = price?.discount ?? 0;
   const adminFee = 0;
-  const grandTotal = price?.total ?? 0;
+  const grandTotal = price
+    ? price.total
+    : baseSubtotal + initialDetergentFee + initialDeliveryFee;
+  const isPayDisabled =
+    isSubmitting || isCheckingPending || !price || hasPendingCheckout;
+
+  const dismissOrderModal = useCallback(() => {
+    const parentNav = navigation.getParent();
+    if (parentNav?.canGoBack()) {
+      parentNav.goBack();
+      return;
+    }
+    if (router.canGoBack()) {
+      router.dismiss();
+    } else {
+      router.replace("/services");
+    }
+  }, [navigation, router]);
 
   // ==========================================================================
   // [MODUL 2 - push() & back()]
@@ -229,11 +263,7 @@ export default function OrderSummaryScreen() {
           style: "destructive",
           onPress: () => {
             // [MODUL 2 - Fungsi Router Lain] Menutup modal checkout dan kembali ke katalog
-            if (router.canGoBack()) {
-              router.dismiss();
-            } else {
-              router.replace("/services");
-            }
+            dismissOrderModal();
           },
         },
       ]
@@ -244,13 +274,115 @@ export default function OrderSummaryScreen() {
   // [MODUL 2 - push() & back()]
   // Navigasi router.push() dari Ringkasan Pembayaran -> Pemantauan Status Cuci
   // ==========================================================================
-  const openOrder = (order: OrderApiItem) => {
-    void sendInstantOrderNotification(order.order_number ?? order.id).catch(() => undefined);
-    router.push({
-      pathname: "/order/tracking",
-      params: { orderNumber: order.order_number ?? order.id, orderId: order.id, status: order.status },
-    });
-  };
+  const openOrder = useCallback(
+    (order: OrderApiItem) => {
+      void sendInstantOrderNotification(order.order_number ?? order.id).catch(
+        () => undefined,
+      );
+      const matchedSlot =
+        PICKUP_TIME_SLOTS.find(
+          (slot) => slot.id === (order.pickup_slot || params.slotId),
+        ) ?? selectedSlot;
+      const resolvedTotal = order.total_price ?? order.total_amount ?? grandTotal;
+      const resolvedPaymentMethod =
+        (order.payment_method ??
+          (paymentMethod === "qris" ? "qris_pickup" : "cash_pickup")) ===
+        "qris_pickup"
+          ? "QRIS saat Dijemput"
+          : "Tunai saat Dijemput";
+
+      router.push({
+        pathname: "/order/tracking",
+        params: {
+          orderNumber: order.order_number ?? order.id,
+          orderId: order.id,
+          status: order.status,
+          serviceName: selectedService?.name ?? "",
+          quantity: selectedService
+            ? `${quantity} ${selectedService.unit}`
+            : String(quantity),
+          pickupDate: order.pickup_date || params.pickupDate || "",
+          slotName: matchedSlot.slotName,
+          slotHours: matchedSlot.hours,
+          detergentName: selectedDetergent.name,
+          address: order.pickup_address || params.address || "",
+          outletName: params.outletName || "",
+          paymentMethod: resolvedPaymentMethod,
+          grandTotal: String(resolvedTotal),
+          fromCheckout: "1",
+        },
+      });
+    },
+    [
+      grandTotal,
+      params.address,
+      params.outletName,
+      params.pickupDate,
+      params.slotId,
+      paymentMethod,
+      quantity,
+      router,
+      selectedDetergent.name,
+      selectedService,
+      selectedSlot,
+    ],
+  );
+
+  const openOrderRef = useRef(openOrder);
+  useEffect(() => {
+    openOrderRef.current = openOrder;
+  }, [openOrder]);
+
+  const currentUserId = session?.user.id;
+  const currentAccessToken = session?.access_token;
+
+  useFocusEffect(
+    useCallback(() => {
+      let mounted = true;
+      if (!currentUserId) {
+        return () => {
+          mounted = false;
+        };
+      }
+
+      getPendingCheckout(currentUserId)
+        .then(async (pending) => {
+          if (!mounted) return;
+          if (!pending) {
+            setHasPendingCheckout(false);
+            setIsCheckingPending(false);
+            return;
+          }
+          if (!currentAccessToken || submittingRef.current) {
+            setHasPendingCheckout(true);
+            return;
+          }
+          setIsCheckingPending(true);
+          try {
+            const existingOrder = await resolvePendingCheckout(
+              currentUserId,
+              currentAccessToken,
+            );
+            if (!mounted) return;
+            setHasPendingCheckout(false);
+            if (existingOrder) {
+              openOrderRef.current(existingOrder);
+            }
+          } catch {
+            if (mounted) setHasPendingCheckout(true);
+          } finally {
+            if (mounted) setIsCheckingPending(false);
+          }
+        })
+        .catch(() => {
+          if (mounted) setIsCheckingPending(false);
+        });
+
+      return () => {
+        mounted = false;
+      };
+    }, [currentAccessToken, currentUserId]),
+  );
 
   const recoverCheckout = async (close: boolean) => {
     if (!session?.access_token || submittingRef.current) return;
@@ -261,10 +393,12 @@ export default function OrderSummaryScreen() {
       const order = close
         ? await resolvePendingCheckout(session.user.id, session.access_token)
         : await submitCheckout(session.user.id, session.access_token);
-      setHasPendingCheckout(!!order);
+      setHasPendingCheckout(false);
       if (order) openOrder(order);
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : "Checkout belum dapat diperiksa.");
+      const pending = await getPendingCheckout(session.user.id).catch(() => null);
+      setHasPendingCheckout(!!pending);
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
@@ -298,7 +432,7 @@ export default function OrderSummaryScreen() {
       const order = await submitCheckout(session.user.id, session.access_token, {
         ...checkout, expected_total: price.total,
       });
-      setHasPendingCheckout(true);
+      setHasPendingCheckout(false);
       void triggerHapticNotification(Haptics.NotificationFeedbackType.Success);
       openOrder(order);
     } catch (error: unknown) {
@@ -406,18 +540,59 @@ export default function OrderSummaryScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {hasPendingCheckout ? (
+        {isCheckingPending ? (
+          <View style={styles.pendingInfoCard}>
+            <ActivityIndicator size="small" color={COLORS.brandBlueDark} />
+            <Text style={styles.pendingInfoText}>
+              Memeriksa status permintaan sebelumnya...
+            </Text>
+          </View>
+        ) : hasPendingCheckout ? (
           <View style={styles.card}>
             <Text style={styles.cardHeaderTitle}>Checkout belum selesai</Text>
-            <Text style={styles.promoHintText}>
-              Periksa permintaan sebelumnya sebelum membuat pesanan baru.
+            <Text style={styles.pendingDescText}>
+              Permintaan sebelumnya belum dapat dipastikan karena gangguan jaringan. Anda dapat mengulangi atau menutup permintaan lama tersebut.
             </Text>
-            <Text style={styles.promoApplyText} onPress={() => void recoverCheckout(false)}>
-              Ulangi permintaan
-            </Text>
-            <Text style={styles.promoApplyText} onPress={() => void recoverCheckout(true)}>
-              Periksa dan tutup permintaan
-            </Text>
+            <View style={styles.recoveryActionsCol}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Ulangi permintaan checkout sebelumnya"
+                disabled={isSubmitting}
+                onPress={() => void recoverCheckout(false)}
+                style={({ pressed }) => [
+                  pressed && !isSubmitting && styles.pressed,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.recoveryPrimaryBtn,
+                    isSubmitting && styles.controlDisabled,
+                  ]}
+                >
+                  <Text style={styles.recoveryPrimaryText}>Ulangi Permintaan</Text>
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Periksa dan tutup permintaan lama"
+                disabled={isSubmitting}
+                onPress={() => void recoverCheckout(true)}
+                style={({ pressed }) => [
+                  pressed && !isSubmitting && styles.pressed,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.recoverySecondaryBtn,
+                    isSubmitting && styles.controlDisabled,
+                  ]}
+                >
+                  <Text style={styles.recoverySecondaryText}>
+                    Periksa & Tutup Permintaan Lama
+                  </Text>
+                </View>
+              </Pressable>
+            </View>
           </View>
         ) : null}
         {submitError ? (
@@ -440,6 +615,28 @@ export default function OrderSummaryScreen() {
               {quantity} {selectedService.unit}
             </Text>
           </View>
+
+          {params.outletName ? (
+            <View style={styles.detailRow}>
+              <View style={styles.labelWithIcon}>
+                <Building2 size={14} color={COLORS.brandBlue} />
+                <Text style={styles.detailLabel}>Cabang Outlet</Text>
+              </View>
+              <Text style={styles.detailValue}>{params.outletName}</Text>
+            </View>
+          ) : null}
+
+          {params.pickupDate ? (
+            <View style={styles.detailRow}>
+              <View style={styles.labelWithIcon}>
+                <Calendar size={14} color={COLORS.brandBlue} />
+                <Text style={styles.detailLabel}>Tanggal Jemput</Text>
+              </View>
+              <Text style={styles.detailValue}>
+                {formatPickupDate(params.pickupDate)}
+              </Text>
+            </View>
+          ) : null}
 
           <View style={styles.detailRow}>
             <View style={styles.labelWithIcon}>
@@ -467,7 +664,7 @@ export default function OrderSummaryScreen() {
               <Text style={styles.detailLabel}>Alamat Antar-Jemput</Text>
             </View>
             <Text style={styles.addressText}>
-              {params.address || "Jl. Melati No. 18, Kebayoran Baru"}
+              {params.address || "Alamat belum diisi"}
             </Text>
           </View>
         </View>
@@ -624,17 +821,34 @@ export default function OrderSummaryScreen() {
             </Text>
           ) : null}
           {appliedPromoCode ? (
-            <>
-              <Text style={promoDiscount > 0 ? styles.promoSuccessText : styles.promoHintText}>
+            <View style={styles.appliedPromoBox}>
+              <Text
+                style={
+                  promoDiscount > 0
+                    ? styles.promoSuccessText
+                    : visibleQuoteError
+                      ? styles.promoRejectedText
+                      : styles.promoHintText
+                }
+              >
                 {promoDiscount > 0
                   ? `Promo ${appliedPromoCode.toUpperCase()} diterapkan: hemat ${formatRupiah(promoDiscount)}`
                   : visibleQuoteError ?? "Memeriksa kelayakan promo..."}
               </Text>
-              <Text style={styles.promoHintText} onPress={() => {
-                setAppliedPromoCode("");
-                setPromoCodeInput("");
-              }}>Hapus promo</Text>
-            </>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Hapus kode promo yang dipilih"
+                onPress={() => {
+                  setAppliedPromoCode("");
+                  setPromoCodeInput("");
+                }}
+                style={({ pressed }) => [pressed && styles.pressed]}
+              >
+                <View style={styles.removePromoBtn}>
+                  <Text style={styles.removePromoText}>Hapus Promo</Text>
+                </View>
+              </Pressable>
+            </View>
           ) : null}
         </View>
 
@@ -735,30 +949,57 @@ export default function OrderSummaryScreen() {
         ]}
       >
         <View style={styles.bottomBarLeft}>
-          {visibleQuoteError || submitError ? (
-            <Text style={styles.promoHintText} onPress={() => {
-              setSubmitError(null);
-              setQuote(null);
-              setQuoteRevision((n) => n + 1);
-            }}>Muat ulang estimasi</Text>
+          {visibleQuoteError && !appliedPromoCode ? (
+            <Text style={styles.bottomErrorText} numberOfLines={2}>
+              {visibleQuoteError}
+            </Text>
           ) : null}
-          {visibleQuoteError ? (
-            <Text style={styles.promoHintText}>{visibleQuoteError}</Text>
+          {visibleQuoteError || submitError ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Muat ulang estimasi harga"
+              onPress={() => {
+                setSubmitError(null);
+                setQuote(null);
+                setQuoteError(null);
+                setQuoteRevision((n) => n + 1);
+              }}
+              style={({ pressed }) => [pressed && styles.pressed]}
+            >
+              <View style={styles.reloadQuoteTouch}>
+                <Text style={styles.reloadQuoteText}>Muat ulang estimasi</Text>
+              </View>
+            </Pressable>
           ) : null}
           <Text style={styles.bottomTotalCaption}>Total Tagihan</Text>
           <Text style={styles.bottomTotalAmount}>
-            {price ? formatRupiah(grandTotal) : "Memuat estimasi..."}
+            {price
+              ? formatRupiah(grandTotal)
+              : isQuoting
+                ? "Memuat estimasi..."
+                : appliedPromoCode && visibleQuoteError
+                  ? `${formatRupiah(grandTotal)} (tanpa promo)`
+                  : "Estimasi belum tersedia"}
           </Text>
         </View>
 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Konfirmasi dan bayar sekarang"
+          accessibilityState={{ disabled: isPayDisabled }}
           onPress={handleConfirmAndPay}
-          disabled={isSubmitting || !price || hasPendingCheckout}
-          style={({ pressed }) => [styles.payTouch, pressed && styles.pressed]}
+          disabled={isPayDisabled}
+          style={({ pressed }) => [
+            styles.payTouch,
+            pressed && !isPayDisabled && styles.pressed,
+          ]}
         >
-          <View style={styles.paySurface}>
+          <View
+            style={[
+              styles.paySurface,
+              isPayDisabled && styles.paySurfaceDisabled,
+            ]}
+          >
             <Text style={styles.payText}>
               {isSubmitting ? "Mengirim pesanan..." : "Konfirmasi Pesanan"}
             </Text>
@@ -787,12 +1028,68 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: SPACING.xl,
     borderRadius: RADIUS.button,
-    backgroundColor: COLORS.brandBlue,
+    backgroundColor: COLORS.brandBlueDark,
   },
   retryButtonText: {
     color: COLORS.textOnAccent,
     fontSize: 15,
     fontWeight: "700",
+  },
+  pendingInfoCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: SPACING.base,
+    borderRadius: RADIUS.card,
+    backgroundColor: COLORS.surfacePrimary,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+  },
+  pendingInfoText: {
+    flex: 1,
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    fontWeight: "600",
+  },
+  pendingDescText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.textSecondary,
+    marginBottom: 12,
+  },
+  recoveryActionsCol: {
+    gap: 10,
+  },
+  recoveryPrimaryBtn: {
+    minHeight: TOUCH_TARGET.min,
+    borderRadius: RADIUS.button,
+    backgroundColor: COLORS.brandBlueDark,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACING.base,
+  },
+  recoveryPrimaryText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  recoverySecondaryBtn: {
+    minHeight: TOUCH_TARGET.min,
+    borderRadius: RADIUS.button,
+    backgroundColor: COLORS.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACING.base,
+  },
+  recoverySecondaryText: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  controlDisabled: {
+    opacity: 0.5,
   },
   errorBox: {
     marginBottom: SPACING.md,
@@ -982,10 +1279,10 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   promoApplyButton: {
-    minHeight: 44,
+    minHeight: TOUCH_TARGET.min,
     paddingHorizontal: 16,
     borderRadius: RADIUS.input,
-    backgroundColor: COLORS.brandBlue,
+    backgroundColor: COLORS.brandBlueDark,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1007,8 +1304,8 @@ const styles = StyleSheet.create({
     borderColor: COLORS.brandOrange,
   },
   promoChipActive: {
-    backgroundColor: COLORS.brandBlue,
-    borderColor: COLORS.brandBlue,
+    backgroundColor: COLORS.brandBlueDark,
+    borderColor: COLORS.brandBlueDark,
   },
   promoChipText: {
     fontSize: 11,
@@ -1018,16 +1315,41 @@ const styles = StyleSheet.create({
   promoChipTextActive: {
     color: "#FFFFFF",
   },
+  appliedPromoBox: {
+    marginTop: 10,
+    gap: 8,
+  },
   promoSuccessText: {
-    marginTop: 8,
     fontSize: 12,
     fontWeight: "600",
     color: COLORS.success,
   },
+  promoRejectedText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: "600",
+    color: COLORS.error,
+  },
   promoHintText: {
     marginTop: 8,
     fontSize: 12,
-    color: COLORS.warning,
+    color: COLORS.textOnWarm,
+  },
+  removePromoBtn: {
+    alignSelf: "flex-start",
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  removePromoText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
   },
   promoDiscountVal: {
     fontSize: 13,
@@ -1122,6 +1444,26 @@ const styles = StyleSheet.create({
   },
   bottomBarLeft: {
     flex: 1,
+    marginRight: 12,
+  },
+  bottomErrorText: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: COLORS.error,
+    fontWeight: "600",
+    marginBottom: 4,
+  },
+  reloadQuoteTouch: {
+    alignSelf: "flex-start",
+    minHeight: 36,
+    justifyContent: "center",
+    marginBottom: 2,
+  },
+  reloadQuoteText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
+    textDecorationLine: "underline",
   },
   bottomTotalCaption: {
     fontSize: 12,
@@ -1140,7 +1482,7 @@ const styles = StyleSheet.create({
   paySurface: {
     minHeight: TOUCH_TARGET.min,
     paddingHorizontal: 22,
-    backgroundColor: COLORS.brandBlue,
+    backgroundColor: COLORS.brandBlueDark,
     borderRadius: RADIUS.button,
     alignItems: "center",
     justifyContent: "center",
@@ -1149,6 +1491,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
     elevation: 3,
+  },
+  paySurfaceDisabled: {
+    opacity: 0.45,
+    elevation: 0,
+    shadowOpacity: 0,
   },
   payText: {
     color: "#FFFFFF",

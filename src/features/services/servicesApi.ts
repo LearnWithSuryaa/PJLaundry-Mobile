@@ -257,7 +257,7 @@ export const createOrder = (
     },
     body: JSON.stringify(payload),
   }).then((response) => {
-    if (!response.success || !response.data) {
+    if (!response.success || !response.data?.id) {
       throw new Error(response.message || "Pesanan tidak dapat dibuat.");
     }
 
@@ -276,7 +276,8 @@ export const resolveCheckoutRequest = (key: string, accessToken: string): Promis
     },
   ).then((response) => {
     if (!response.success) throw new Error(response.message);
-    return response.data.order;
+    const order = response.data?.order;
+    return order?.id ? order : null;
   });
 
 export const getOrderById = (id: string, accessToken: string): Promise<OrderApiItem> =>

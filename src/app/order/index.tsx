@@ -12,9 +12,9 @@ import {
   Sparkles,
   X,
 } from "lucide-react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -32,6 +32,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import {
   DETERGENT_OPTIONS,
   formatRupiah,
+  hasAnySlotAvailable,
   isSlotAvailable,
   getUpcomingPickupDates,
   PICKUP_TIME_SLOTS,
@@ -58,7 +59,9 @@ import { COLORS, RADIUS, SHADOWS, SPACING, TOUCH_TARGET } from "../../theme/toke
 
 export default function OrderPickupFormScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const { session } = useAuth();
   const params = useLocalSearchParams<{
     serviceId?: string;
@@ -150,6 +153,7 @@ export default function OrderPickupFormScreen() {
       .catch(() => undefined);
   }, [session?.user?.id]);
   const [addressError, setAddressError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [isLocatingAddress, setIsLocatingAddress] = useState<boolean>(false);
   const [locationNotice, setLocationNotice] = useState<string | null>(null);
   const [canOpenLocationSettings, setCanOpenLocationSettings] = useState<boolean>(false);
@@ -231,6 +235,11 @@ export default function OrderPickupFormScreen() {
   // validasi pembatalan order penjemputan
   // ==========================================================================
   const handleCancelOrder = () => {
+    const parentNav = navigation.getParent();
+    if (parentNav?.canGoBack()) {
+      parentNav.goBack();
+      return;
+    }
     if (router.canGoBack()) {
       // Menutup modal checkout dan kembali ke katalog layanan
       router.dismiss();
@@ -246,19 +255,22 @@ export default function OrderPickupFormScreen() {
   const handleProceedToSummary = () => {
     if (!selectedService) return;
     if (!selectedOutletId || !outlets.some((o) => o.id === selectedOutletId)) {
-      setLocationNotice("Outlet belum tersedia. Muat ulang halaman dan coba lagi.");
+      setFormError("Cabang outlet belum dipilih atau belum tersedia. Muat ulang outlet dan coba lagi.");
       return;
     }
     const slot = PICKUP_TIME_SLOTS.find((s) => s.id === selectedSlotId);
     if (!slot || !isSlotAvailable(slot, selectedDateId)) {
-      setLocationNotice("Slot sudah ditutup. Pilih tanggal atau slot lain.");
+      setFormError("Slot waktu penjemputan sudah ditutup. Pilih tanggal atau slot lain.");
       return;
     }
     if (pickupAddress.trim().length < 8) {
       setAddressError("Alamat penjemputan wajib diisi lengkap (minimal 8 karakter).");
+      setFormError(null);
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
     setAddressError(null);
+    setFormError(null);
 
     const selectedOutlet = outlets.find((o) => o.id === selectedOutletId);
 
@@ -272,7 +284,7 @@ export default function OrderPickupFormScreen() {
         detergentId: selectedDetergentId,
         dateId: selectedDateId,
         pickupDate: pickupDates.find((d) => d.id === selectedDateId)?.isoDate ?? "",
-        address: pickupAddress,
+        address: pickupAddress.trim(),
         notes: orderNotes,
         outletId: selectedOutlet?.id ?? "",
         outletName: selectedOutlet?.name ?? "",
@@ -344,6 +356,7 @@ export default function OrderPickupFormScreen() {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <ScrollView
+          ref={scrollViewRef}
           contentContainerStyle={[
             styles.scrollContent,
             { paddingBottom: 110 + insets.bottom },
@@ -506,6 +519,7 @@ export default function OrderPickupFormScreen() {
                     onPress={() => {
                       void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
                       setSelectedOutletId(outlet.id);
+                      setFormError(null);
                     }}
                     style={({ pressed }) => [
                       styles.slotCard,
@@ -552,25 +566,32 @@ export default function OrderPickupFormScreen() {
           </View>
           <View style={styles.datesRow}>
             {pickupDates.map((d) => {
-              const isActive = selectedDateId === d.id;
+              const isDateOpen = hasAnySlotAvailable(d.id);
+              const isActive = selectedDateId === d.id && isDateOpen;
               return (
                 <Pressable
                   key={d.id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: isActive, disabled: !isDateOpen }}
+                  disabled={!isDateOpen}
                   onPress={() => {
                     setSelectedDateId(d.id);
+                    setFormError(null);
                     const available = PICKUP_TIME_SLOTS.find((slot) => isSlotAvailable(slot, d.id));
                     if (available) setSelectedSlotId(available.id);
                   }}
                   style={({ pressed }) => [
                     styles.dateChip,
                     isActive && styles.dateChipActive,
-                    pressed && styles.pressed,
+                    !isDateOpen && styles.dateChipDisabled,
+                    pressed && isDateOpen && styles.pressed,
                   ]}
                 >
                   <Text
                     style={[
                       styles.dateChipDay,
                       isActive && styles.dateChipTextActive,
+                      !isDateOpen && styles.dateChipTextDisabled,
                     ]}
                   >
                     {d.dayLabel}
@@ -579,9 +600,10 @@ export default function OrderPickupFormScreen() {
                     style={[
                       styles.dateChipDate,
                       isActive && styles.dateChipTextActive,
+                      !isDateOpen && styles.dateChipTextDisabled,
                     ]}
                   >
-                    {d.dateLabel}
+                    {isDateOpen ? d.dateLabel : "Tutup"}
                   </Text>
                 </Pressable>
               );
@@ -612,7 +634,10 @@ export default function OrderPickupFormScreen() {
                   accessibilityRole="radio"
                   accessibilityState={{ selected: isSelected, disabled: !isAvailable }}
                   disabled={!isAvailable}
-                  onPress={() => setSelectedSlotId(slot.id)}
+                  onPress={() => {
+                    setSelectedSlotId(slot.id);
+                    setFormError(null);
+                  }}
                   style={({ pressed }) => [
                     styles.slotCard,
                     isSelected && styles.slotCardActive,
@@ -721,6 +746,13 @@ export default function OrderPickupFormScreen() {
             numberOfLines={3}
           />
         </View>
+
+        {formError ? (
+          <View style={styles.formErrorBanner}>
+            <AlertTriangle size={16} color={COLORS.error} />
+            <Text style={styles.formErrorText}>{formError}</Text>
+          </View>
+        ) : null}
 
         {/* 
           [MODUL 2 - useEffect]
@@ -1029,6 +1061,7 @@ const styles = StyleSheet.create({
   },
   dateChip: {
     flex: 1,
+    minHeight: TOUCH_TARGET.min,
     paddingVertical: 12,
     paddingHorizontal: 8,
     borderRadius: RADIUS.input,
@@ -1036,10 +1069,14 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderDefault,
     backgroundColor: COLORS.surfaceSecondary,
     alignItems: "center",
+    justifyContent: "center",
   },
   dateChipActive: {
     borderColor: COLORS.brandBlue,
     backgroundColor: COLORS.brandBlueSoft,
+  },
+  dateChipDisabled: {
+    opacity: 0.6,
   },
   dateChipDay: {
     fontSize: 12,
@@ -1054,6 +1091,26 @@ const styles = StyleSheet.create({
   },
   dateChipTextActive: {
     color: COLORS.brandBlueDark,
+  },
+  dateChipTextDisabled: {
+    color: COLORS.textDisabled,
+  },
+  formErrorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: SPACING.md,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.errorSurface,
+    borderWidth: 1,
+    borderColor: COLORS.error,
+  },
+  formErrorText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    color: COLORS.error,
+    fontWeight: "600",
   },
   slotsColumn: {
     gap: 8,
@@ -1241,7 +1298,7 @@ const styles = StyleSheet.create({
   continueSurface: {
     minHeight: TOUCH_TARGET.min,
     paddingHorizontal: 20,
-    backgroundColor: COLORS.brandBlue,
+    backgroundColor: COLORS.brandBlueDark,
     borderRadius: RADIUS.button,
     flexDirection: "row",
     alignItems: "center",

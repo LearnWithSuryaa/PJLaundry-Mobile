@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import {
   Check,
@@ -13,12 +13,14 @@ import {
   Star,
   Truck,
   WashingMachine,
+  XCircle,
 } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  AppState,
   Alert,
+  AppState,
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -39,8 +41,17 @@ import {
   triggerHapticNotification,
 } from "../../features/device/deviceAccess";
 import { acknowledgeCheckout } from "../../features/services/checkoutSubmission";
-import { cancelOrder, getMyOrders, getOrderById, type OrderApiItem } from "../../features/services/servicesApi";
-import { formatRupiah, PICKUP_TIME_SLOTS } from "../../features/services/servicesData";
+import {
+  cancelOrder,
+  getMyOrders,
+  getOrderById,
+  type OrderApiItem,
+} from "../../features/services/servicesApi";
+import {
+  formatPickupDate,
+  formatRupiah,
+  PICKUP_TIME_SLOTS,
+} from "../../features/services/servicesData";
 import {
   COLORS,
   RADIUS,
@@ -50,15 +61,46 @@ import {
 } from "../../theme/tokens";
 
 const TRACKING_STEPS = [
-  { statusKey: "pending", title: "Menunggu Konfirmasi", description: "Pesanan diterima dan menunggu konfirmasi outlet.", icon: Clock, badgeText: "Menunggu" },
-  { statusKey: "confirmed", title: "Pesanan Dikonfirmasi", description: "Outlet telah mengonfirmasi pesanan Anda.", icon: CheckCircle2, badgeText: "Dikonfirmasi" },
-  { statusKey: "pickup_scheduled", title: "Penjemputan Terjadwal", description: "Jadwal penjemputan sudah ditetapkan.", icon: Truck, badgeText: "Terjadwal" },
-  { statusKey: "processing", title: "Sedang Dicuci", description: "Cucian sedang diproses oleh outlet.", icon: WashingMachine, badgeText: "Diproses" },
-  { statusKey: "completed", title: "Selesai", description: "Proses layanan telah selesai.", icon: Package, badgeText: "Selesai" },
+  {
+    statusKey: "pending",
+    title: "Menunggu Konfirmasi",
+    description: "Pesanan diterima dan menunggu konfirmasi outlet.",
+    icon: Clock,
+    badgeText: "Menunggu",
+  },
+  {
+    statusKey: "confirmed",
+    title: "Pesanan Dikonfirmasi",
+    description: "Outlet telah mengonfirmasi pesanan Anda.",
+    icon: CheckCircle2,
+    badgeText: "Dikonfirmasi",
+  },
+  {
+    statusKey: "pickup_scheduled",
+    title: "Penjemputan Terjadwal",
+    description: "Jadwal penjemputan sudah ditetapkan.",
+    icon: Truck,
+    badgeText: "Terjadwal",
+  },
+  {
+    statusKey: "processing",
+    title: "Sedang Dicuci",
+    description: "Cucian sedang diproses oleh outlet.",
+    icon: WashingMachine,
+    badgeText: "Diproses",
+  },
+  {
+    statusKey: "completed",
+    title: "Selesai",
+    description: "Proses layanan telah selesai.",
+    icon: Package,
+    badgeText: "Selesai",
+  },
 ];
 
 export default function OrderTrackingScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const params = useLocalSearchParams<{
@@ -66,6 +108,7 @@ export default function OrderTrackingScreen() {
     orderId?: string;
     serviceName?: string;
     quantity?: string;
+    pickupDate?: string;
     slotName?: string;
     slotHours?: string;
     detergentName?: string;
@@ -74,6 +117,7 @@ export default function OrderTrackingScreen() {
     grandTotal?: string;
     status?: string;
     outletName?: string;
+    fromCheckout?: string;
   }>();
 
   const [liveOrder, setLiveOrder] = useState<OrderApiItem | null>(null);
@@ -90,9 +134,12 @@ export default function OrderTrackingScreen() {
       try {
         const matched = params.orderId
           ? await getOrderById(params.orderId, token)
-          : (await getMyOrders(token)).find((order) =>
-              order.order_number?.toLowerCase() === params.orderNumber?.toLowerCase() ||
-              order.id.toLowerCase() === params.orderNumber?.toLowerCase());
+          : (await getMyOrders(token)).find(
+              (order) =>
+                order.order_number?.toLowerCase() ===
+                  params.orderNumber?.toLowerCase() ||
+                order.id.toLowerCase() === params.orderNumber?.toLowerCase(),
+            );
         if (active && matched) {
           setLiveOrder(matched);
           setLiveStatus(matched.status);
@@ -108,12 +155,18 @@ export default function OrderTrackingScreen() {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") void refresh();
     });
-    return () => { active = false; clearInterval(timer); subscription.remove(); };
+    return () => {
+      active = false;
+      clearInterval(timer);
+      subscription.remove();
+    };
   }, [params.orderId, params.orderNumber, session?.access_token]);
 
   useEffect(() => {
     if (!session?.user.id || !liveOrder?.request_key) return;
-    void acknowledgeCheckout(session.user.id, liveOrder.request_key).catch(() => undefined);
+    void acknowledgeCheckout(session.user.id, liveOrder.request_key).catch(
+      () => undefined,
+    );
   }, [session?.user.id, liveOrder?.request_key]);
 
   const effectiveStatus = liveOrder?.status ?? liveStatus ?? params.status;
@@ -123,9 +176,19 @@ export default function OrderTrackingScreen() {
   const resolvedQuantity = firstOrderItem
     ? `${firstOrderItem.quantity} ${firstOrderItem.service?.unit || "kg"}`
     : params.quantity || "Belum tersedia";
+  const matchedSlot = PICKUP_TIME_SLOTS.find(
+    (slot) => slot.id === liveOrder?.pickup_slot,
+  );
+  const rawPickupDate = liveOrder?.pickup_date || params.pickupDate || "";
+  const resolvedPickupDate = rawPickupDate
+    ? formatPickupDate(rawPickupDate)
+    : "";
   const resolvedSlotName =
-    liveOrder?.pickup_slot || params.slotName || "Belum tersedia";
-  const resolvedSlotHours = PICKUP_TIME_SLOTS.find((slot) => slot.id === liveOrder?.pickup_slot)?.hours || params.slotHours || "";
+    matchedSlot?.slotName ||
+    params.slotName ||
+    liveOrder?.pickup_slot ||
+    "Belum tersedia";
+  const resolvedSlotHours = matchedSlot?.hours || params.slotHours || "";
   const resolvedDetergentName =
     firstOrderItem?.notes || params.detergentName || "Belum tersedia";
   const resolvedAddress =
@@ -143,9 +206,12 @@ export default function OrderTrackingScreen() {
   // [MODUL 2 - useState]
   // Menyimpan indeks langkah proses cucian yang sedang berjalan (0 -> 1 -> 2)
   // ==========================================================================
-  const currentStepIndex = Math.max(0, TRACKING_STEPS.findIndex(
-    (step) => step.statusKey === effectiveStatus?.toLowerCase(),
-  ));
+  const currentStepIndex = Math.max(
+    0,
+    TRACKING_STEPS.findIndex(
+      (step) => step.statusKey === effectiveStatus?.toLowerCase(),
+    ),
+  );
 
   const handleRefreshStatus = async () => {
     if (!session?.access_token || !params.orderNumber) return;
@@ -156,7 +222,9 @@ export default function OrderTrackingScreen() {
       const matched = params.orderId
         ? await getOrderById(params.orderId, session.access_token)
         : (await getMyOrders(session.access_token)).find(
-            (order) => order.order_number?.toLowerCase() === target || order.id.toLowerCase() === target,
+            (order) =>
+              order.order_number?.toLowerCase() === target ||
+              order.id.toLowerCase() === target,
           );
       if (matched) {
         setLiveOrder(matched);
@@ -187,34 +255,72 @@ export default function OrderTrackingScreen() {
   // [MODUL 2 - Fungsi Router Lain]
   // router.dismiss() (menutup modal checkout) atau kembali ke katalog layanan
   // ==========================================================================
-  const handleFinishAndClose = () => {
+  const handleFinishAndClose = useCallback(() => {
+    const parentNav = navigation.getParent();
+    if (parentNav?.canGoBack()) {
+      parentNav.goBack();
+      return;
+    }
     // Menutup modal nested stack dan kembali ke layar katalog layanan
     if (router.canGoBack()) {
       router.dismiss();
     } else {
       router.replace("/services");
     }
-  };
+  }, [navigation, router]);
+
+  useEffect(() => {
+    navigation.setOptions({
+      gestureEnabled: params.fromCheckout !== "1",
+    });
+  }, [navigation, params.fromCheckout]);
+
+  useEffect(() => {
+    if (params.fromCheckout !== "1") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      handleFinishAndClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [handleFinishAndClose, params.fromCheckout]);
 
   const [isCancelling, setIsCancelling] = useState(false);
-  const canCancel = !!liveOrder && ["pending", "confirmed"].includes(liveOrder.status)
-    && liveOrder.payment_status === "unpaid";
+  const canCancel =
+    !!liveOrder &&
+    ["pending", "confirmed"].includes(liveOrder.status) &&
+    liveOrder.payment_status === "unpaid";
   const confirmCancellation = () => {
     if (!liveOrder || !session?.access_token) return;
     const id = liveOrder.id;
     const token = session.access_token;
-    Alert.alert("Batalkan pesanan?", "Pesanan yang dibatalkan tidak dapat diproses kembali.", [
-      { text: "Kembali", style: "cancel" },
-      { text: "Batalkan", style: "destructive", onPress: () => {
-        setIsCancelling(true);
-        void cancelOrder(id, token).then((order) => {
-          setLiveOrder((previous) => previous ? { ...previous, ...order } : order);
-          setLiveStatus(order.status);
-        }).catch((error: unknown) => {
-          Alert.alert("Pembatalan gagal", error instanceof Error ? error.message : "Silakan coba lagi.");
-        }).finally(() => setIsCancelling(false));
-      } },
-    ]);
+    Alert.alert(
+      "Batalkan pesanan?",
+      "Pesanan yang dibatalkan tidak dapat diproses kembali.",
+      [
+        { text: "Kembali", style: "cancel" },
+        {
+          text: "Batalkan",
+          style: "destructive",
+          onPress: () => {
+            setIsCancelling(true);
+            void cancelOrder(id, token)
+              .then((order) => {
+                setLiveOrder((previous) =>
+                  previous ? { ...previous, ...order } : order,
+                );
+                setLiveStatus(order.status);
+              })
+              .catch((error: unknown) => {
+                Alert.alert(
+                  "Pembatalan gagal",
+                  error instanceof Error ? error.message : "Silakan coba lagi.",
+                );
+              })
+              .finally(() => setIsCancelling(false));
+          },
+        },
+      ],
+    );
   };
 
   const currentStep = TRACKING_STEPS[currentStepIndex];
@@ -233,7 +339,13 @@ export default function OrderTrackingScreen() {
       slotHours: resolvedSlotHours,
       detergentName: resolvedDetergentName,
       address: resolvedAddress,
-      paymentMethod: params.paymentMethod || (liveOrder?.payment_method === "qris_pickup" ? "QRIS saat Dijemput" : liveOrder?.payment_method === "cash_pickup" ? "Tunai saat Dijemput" : "Belum tercatat"),
+      paymentMethod:
+        params.paymentMethod ||
+        (liveOrder?.payment_method === "qris_pickup"
+          ? "QRIS saat Dijemput"
+          : liveOrder?.payment_method === "cash_pickup"
+            ? "Tunai saat Dijemput"
+            : "Belum tercatat"),
       grandTotalFormatted: formatRupiah(resolvedGrandTotal),
       printedAt: new Date().toLocaleString("id-ID"),
     }),
@@ -503,6 +615,13 @@ export default function OrderTrackingScreen() {
             </Text>
           </View>
 
+          {resolvedPickupDate ? (
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Tanggal Jemput:</Text>
+              <Text style={styles.infoVal}>{resolvedPickupDate}</Text>
+            </View>
+          ) : null}
+
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Slot Jadwal:</Text>
             <Text style={styles.infoVal}>
@@ -520,7 +639,12 @@ export default function OrderTrackingScreen() {
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Metode Pembayaran:</Text>
             <Text style={styles.infoVal}>
-              {params.paymentMethod || (liveOrder?.payment_method === "qris_pickup" ? "QRIS saat Dijemput" : liveOrder?.payment_method === "cash_pickup" ? "Tunai saat Dijemput" : "Belum tercatat")}
+              {params.paymentMethod ||
+                (liveOrder?.payment_method === "qris_pickup"
+                  ? "QRIS saat Dijemput"
+                  : liveOrder?.payment_method === "cash_pickup"
+                    ? "Tunai saat Dijemput"
+                    : "Belum tercatat")}
             </Text>
           </View>
 
@@ -534,8 +658,11 @@ export default function OrderTrackingScreen() {
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Status Pembayaran:</Text>
             <Text style={styles.infoVal}>
-              {liveOrder?.payment_status === "paid" ? "Lunas" :
-                liveOrder?.payment_status === "unpaid" ? "Belum dibayar" : "Belum tercatat"}
+              {liveOrder?.payment_status === "paid"
+                ? "Lunas"
+                : liveOrder?.payment_status === "unpaid"
+                  ? "Belum dibayar"
+                  : "Belum tercatat"}
             </Text>
           </View>
 
@@ -548,12 +675,38 @@ export default function OrderTrackingScreen() {
         </View>
 
         {canCancel ? (
-          <Pressable accessibilityRole="button" disabled={isCancelling}
-            onPress={confirmCancellation} style={styles.card}>
-            <Text style={styles.statusBadgeText}>
-              {isCancelling ? "Membatalkan..." : "Batalkan pesanan"}
+          <View style={styles.card}>
+            <Text style={styles.cardSectionTitle}>Pembatalan Pesanan</Text>
+            <Text style={styles.receiptSubtitle}>
+              Pesanan yang belum dibayar dan belum dijadwalkan kurir masih dapat dibatalkan.
             </Text>
-          </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Batalkan pesanan ini"
+              disabled={isCancelling}
+              onPress={confirmCancellation}
+              style={({ pressed }) => [
+                styles.cancelOrderTouch,
+                pressed && !isCancelling && styles.pressed,
+              ]}
+            >
+              <View
+                style={[
+                  styles.cancelOrderSurface,
+                  isCancelling && styles.cancelOrderBtnDisabled,
+                ]}
+              >
+                {isCancelling ? (
+                  <ActivityIndicator size="small" color={COLORS.error} />
+                ) : (
+                  <XCircle size={17} color={COLORS.error} />
+                )}
+                <Text style={styles.cancelOrderBtnText}>
+                  {isCancelling ? "Membatalkan pesanan..." : "Batalkan Pesanan"}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
         ) : null}
 
         {/* Aksi Struk Digital (expo-print & expo-sharing) */}
@@ -987,9 +1140,32 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_TARGET.min,
     justifyContent: "center",
   },
+  cancelOrderTouch: {
+    minHeight: TOUCH_TARGET.min,
+  },
+  cancelOrderSurface: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: SPACING.base,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.errorSurface,
+    borderWidth: 1.5,
+    borderColor: COLORS.error,
+  },
+  cancelOrderBtnDisabled: {
+    opacity: 0.6,
+  },
+  cancelOrderBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.error,
+  },
   buttonSurface: {
     minHeight: TOUCH_TARGET.min,
-    backgroundColor: COLORS.brandBlue,
+    backgroundColor: COLORS.brandBlueDark,
     borderRadius: RADIUS.button,
     alignItems: "center",
     justifyContent: "center",

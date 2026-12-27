@@ -1,7 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
-  createOrder, resolveCheckoutRequest,
-  type CreateOrderPayload, type OrderApiItem,
+  ApiRequestError,
+  createOrder,
+  resolveCheckoutRequest,
+  type CreateOrderPayload,
+  type OrderApiItem,
 } from "./servicesApi";
 
 type CheckoutInput = Omit<CreateOrderPayload, "request_key">;
@@ -17,15 +20,38 @@ async function exclusive<T>(userId: string, action: () => Promise<T>): Promise<T
 }
 const storageKey = (userId: string) => `pjlaundry_pending_checkout_${userId}`;
 
+function isDefinitiveRejection(error: unknown): boolean {
+  return (
+    error instanceof ApiRequestError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 408 &&
+    error.status !== 429 &&
+    error.message !== "Riwayat permintaan tidak dapat diperiksa."
+  );
+}
+
 export async function getPendingCheckout(userId: string): Promise<PendingCheckout | null> {
   const raw = await AsyncStorage.getItem(storageKey(userId));
   if (!raw) return null;
-  const saved = JSON.parse(raw) as PendingCheckout;
-  // Older versions stored a fingerprint only. Its key can still be resolved.
-  if (!saved.request_key && "key" in saved) {
-    return { ...saved, request_key: String(saved.key) } as PendingCheckout;
+  try {
+    const saved = JSON.parse(raw) as PendingCheckout;
+    if (!saved || typeof saved !== "object") {
+      await AsyncStorage.removeItem(storageKey(userId));
+      return null;
+    }
+    if (!saved.request_key && "key" in saved) {
+      return { ...saved, request_key: String(saved.key) } as PendingCheckout;
+    }
+    if (!saved.request_key) {
+      await AsyncStorage.removeItem(storageKey(userId));
+      return null;
+    }
+    return saved;
+  } catch {
+    await AsyncStorage.removeItem(storageKey(userId));
+    return null;
   }
-  return saved;
 }
 
 export function submitCheckout(
@@ -43,11 +69,20 @@ export function submitCheckout(
       pending = { ...input, request_key: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}` };
       await AsyncStorage.setItem(storageKey(userId), JSON.stringify(pending));
     }
-    if (!pending.items || !pending.outlet_id)
-      throw new Error("Checkout lama perlu diperiksa dan ditutup terlebih dahulu.");
-    const order = await createOrder(pending, token);
-    // Keep the request until the tracking screen acknowledges the order.
-    return order;
+    if (!pending.items || !pending.outlet_id) {
+      await AsyncStorage.removeItem(storageKey(userId));
+      throw new Error("Data permintaan lama tidak lengkap dan telah direset. Silakan coba lagi.");
+    }
+    try {
+      const order = await createOrder(pending, token);
+      await AsyncStorage.removeItem(storageKey(userId));
+      return order;
+    } catch (error) {
+      if (isDefinitiveRejection(error)) {
+        await AsyncStorage.removeItem(storageKey(userId));
+      }
+      throw error;
+    }
   });
 }
 
@@ -56,7 +91,7 @@ export async function resolvePendingCheckout(userId: string, token: string): Pro
     const pending = await getPendingCheckout(userId);
     if (!pending) return null;
     const order = await resolveCheckoutRequest(pending.request_key, token);
-    if (!order) await AsyncStorage.removeItem(storageKey(userId));
+    await AsyncStorage.removeItem(storageKey(userId));
     return order;
   });
 }
