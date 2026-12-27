@@ -162,11 +162,18 @@ const requestJson = async <T>(endpoint: string, options: RequestInit = {}): Prom
     const body = await response.json().catch(() => null) as
       (T & { message?: string; errors?: { field: string; message: string }[] }) | null;
     if (!response.ok) {
-      throw new ApiRequestError(body?.errors?.[0]?.message ?? body?.message ??
-        `Permintaan gagal (${response.status}).`, response.status, body?.errors);
+      return Promise.reject(
+        new ApiRequestError(
+          body?.errors?.[0]?.message ??
+            body?.message ??
+            `Permintaan gagal (${response.status}).`,
+          response.status,
+          body?.errors,
+        ),
+      );
     }
-    if (!body) throw new Error("Respons server tidak valid.");
-    return body;
+    if (!body) return Promise.reject(new Error("Respons server tidak valid."));
+    return Promise.resolve(body);
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError")
       throw new Error("Koneksi terlalu lama. Silakan coba lagi.");

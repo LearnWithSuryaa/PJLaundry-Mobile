@@ -30,9 +30,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#EAF5FF",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 140
         }
       ],
       "expo-font",
@@ -59,7 +59,7 @@
     },
     "extra": {
       "eas": {
-        "projectId": "fa058a3f-9f54-4fa9-829d-1f4b4b9062e5"
+        "projectId": "4c4b1d38-fcd5-4f8e-9bea-54c546063290"
       }
     }
   }
