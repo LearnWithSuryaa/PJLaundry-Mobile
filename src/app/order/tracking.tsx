@@ -1,60 +1,69 @@
+import * as Haptics from "expo-haptics";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import {
   Check,
   CheckCircle2,
   Clock,
   Home,
   Package,
+  Printer,
+  RefreshCw,
+  Share2,
+  Star,
   Truck,
   WashingMachine,
 } from "lucide-react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { StatusBar } from "expo-status-bar";
-import React, { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
+  AppState,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
-import { formatRupiah } from "../../features/services/servicesData";
-import { COLORS, RADIUS, SHADOWS, SPACING, TOUCH_TARGET } from "../../theme/tokens";
+import { useAuth } from "../../features/auth/AuthProvider";
+import {
+  type OrderReceiptPayload,
+  printOrderReceipt,
+  shareOrderReceiptPdf,
+  triggerHapticImpact,
+  triggerHapticNotification,
+} from "../../features/device/deviceAccess";
+import { acknowledgeCheckout } from "../../features/services/checkoutSubmission";
+import { cancelOrder, getMyOrders, getOrderById, type OrderApiItem } from "../../features/services/servicesApi";
+import { formatRupiah, PICKUP_TIME_SLOTS } from "../../features/services/servicesData";
+import {
+  COLORS,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  TOUCH_TARGET,
+} from "../../theme/tokens";
 
-// Daftar tahapan proses laundry untuk simulasi tracking
 const TRACKING_STEPS = [
-  {
-    stepIndex: 0,
-    statusKey: "penjemputan",
-    title: "Penjemputan Kurir",
-    description: "Kurir PJLaundry sedang dalam perjalanan ke alamat Anda untuk mengambil pakaian kotor.",
-    icon: Truck,
-    badgeText: "Kurir OTW",
-  },
-  {
-    stepIndex: 1,
-    statusKey: "dicuci",
-    title: "Sedang Dicuci & Dirawat",
-    description: "Cucian dipilah, dicuci dengan formula detergen pilihan, dan dikeringkan higienis.",
-    icon: WashingMachine,
-    badgeText: "Dalam Mesin Cuci",
-  },
-  {
-    stepIndex: 2,
-    statusKey: "selesai",
-    title: "Selesai & Siap Diantar",
-    description: "Pakaian sudah rapi disetrika uap, dikemas wangi, dan siap diantar kembali ke lokasi Anda.",
-    icon: Package,
-    badgeText: "Siap Antar",
-  },
+  { statusKey: "pending", title: "Menunggu Konfirmasi", description: "Pesanan diterima dan menunggu konfirmasi outlet.", icon: Clock, badgeText: "Menunggu" },
+  { statusKey: "confirmed", title: "Pesanan Dikonfirmasi", description: "Outlet telah mengonfirmasi pesanan Anda.", icon: CheckCircle2, badgeText: "Dikonfirmasi" },
+  { statusKey: "pickup_scheduled", title: "Penjemputan Terjadwal", description: "Jadwal penjemputan sudah ditetapkan.", icon: Truck, badgeText: "Terjadwal" },
+  { statusKey: "processing", title: "Sedang Dicuci", description: "Cucian sedang diproses oleh outlet.", icon: WashingMachine, badgeText: "Diproses" },
+  { statusKey: "completed", title: "Selesai", description: "Proses layanan telah selesai.", icon: Package, badgeText: "Selesai" },
 ];
 
 export default function OrderTrackingScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { session } = useAuth();
   const params = useLocalSearchParams<{
     orderNumber?: string;
+    orderId?: string;
     serviceName?: string;
     quantity?: string;
     slotName?: string;
@@ -64,22 +73,115 @@ export default function OrderTrackingScreen() {
     paymentMethod?: string;
     grandTotal?: string;
     status?: string;
+    outletName?: string;
   }>();
+
+  const [liveOrder, setLiveOrder] = useState<OrderApiItem | null>(null);
+  const [liveStatus, setLiveStatus] = useState<string | undefined>(
+    params.status,
+  );
+  const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
+
+  useEffect(() => {
+    if (!session?.access_token || !params.orderNumber) return;
+    let active = true;
+    const token = session.access_token;
+    const refresh = async () => {
+      try {
+        const matched = params.orderId
+          ? await getOrderById(params.orderId, token)
+          : (await getMyOrders(token)).find((order) =>
+              order.order_number?.toLowerCase() === params.orderNumber?.toLowerCase() ||
+              order.id.toLowerCase() === params.orderNumber?.toLowerCase());
+        if (active && matched) {
+          setLiveOrder(matched);
+          setLiveStatus(matched.status);
+        }
+      } catch {
+        // Keep the last received status until the next refresh.
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => {
+      if (AppState.currentState === "active") void refresh();
+    }, 30000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refresh();
+    });
+    return () => { active = false; clearInterval(timer); subscription.remove(); };
+  }, [params.orderId, params.orderNumber, session?.access_token]);
+
+  useEffect(() => {
+    if (!session?.user.id || !liveOrder?.request_key) return;
+    void acknowledgeCheckout(session.user.id, liveOrder.request_key).catch(() => undefined);
+  }, [session?.user.id, liveOrder?.request_key]);
+
+  const effectiveStatus = liveOrder?.status ?? liveStatus ?? params.status;
+  const firstOrderItem = liveOrder?.items?.[0];
+  const resolvedServiceName =
+    firstOrderItem?.service?.name || params.serviceName || "Belum tersedia";
+  const resolvedQuantity = firstOrderItem
+    ? `${firstOrderItem.quantity} ${firstOrderItem.service?.unit || "kg"}`
+    : params.quantity || "Belum tersedia";
+  const resolvedSlotName =
+    liveOrder?.pickup_slot || params.slotName || "Belum tersedia";
+  const resolvedSlotHours = PICKUP_TIME_SLOTS.find((slot) => slot.id === liveOrder?.pickup_slot)?.hours || params.slotHours || "";
+  const resolvedDetergentName =
+    firstOrderItem?.notes || params.detergentName || "Belum tersedia";
+  const resolvedAddress =
+    liveOrder?.pickup_address || params.address || "Alamat penjemputan";
+  const resolvedGrandTotal =
+    liveOrder?.total_amount ??
+    liveOrder?.total_price ??
+    parseInt(params.grandTotal || "0", 10);
+
+  const isCancelled =
+    effectiveStatus?.toLowerCase().includes("cancel") ||
+    effectiveStatus?.toLowerCase().includes("batal");
 
   // ==========================================================================
   // [MODUL 2 - useState]
   // Menyimpan indeks langkah proses cucian yang sedang berjalan (0 -> 1 -> 2)
   // ==========================================================================
-  const currentStepIndex = useMemo(() => {
-    const status = params.status?.toLowerCase();
-    if (status?.includes("selesai") || status?.includes("completed")) {
-      return TRACKING_STEPS.length - 1;
+  const currentStepIndex = Math.max(0, TRACKING_STEPS.findIndex(
+    (step) => step.statusKey === effectiveStatus?.toLowerCase(),
+  ));
+
+  const handleRefreshStatus = async () => {
+    if (!session?.access_token || !params.orderNumber) return;
+    void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+    setIsRefreshingStatus(true);
+    try {
+      const target = params.orderNumber.toLowerCase();
+      const matched = params.orderId
+        ? await getOrderById(params.orderId, session.access_token)
+        : (await getMyOrders(session.access_token)).find(
+            (order) => order.order_number?.toLowerCase() === target || order.id.toLowerCase() === target,
+          );
+      if (matched) {
+        setLiveOrder(matched);
+        setLiveStatus(matched.status);
+        void triggerHapticNotification(
+          Haptics.NotificationFeedbackType.Success,
+        );
+      } else {
+        Alert.alert(
+          "Pesanan Tidak Ditemukan",
+          "Data pesanan belum tersedia untuk diperbarui.",
+        );
+      }
+    } catch (error) {
+      void triggerHapticNotification(Haptics.NotificationFeedbackType.Error);
+      Alert.alert(
+        "Gagal Memperbarui Status",
+        error instanceof Error
+          ? error.message
+          : "Status pesanan tidak dapat diambil dari server.",
+      );
+    } finally {
+      setIsRefreshingStatus(false);
     }
-    if (status?.includes("cuci") || status?.includes("processing")) {
-      return 1;
-    }
-    return 0;
-  }, [params.status]);
+  };
 
   // ==========================================================================
   // [MODUL 2 - Fungsi Router Lain]
@@ -94,8 +196,110 @@ export default function OrderTrackingScreen() {
     }
   };
 
+  const [isCancelling, setIsCancelling] = useState(false);
+  const canCancel = !!liveOrder && ["pending", "confirmed"].includes(liveOrder.status)
+    && liveOrder.payment_status === "unpaid";
+  const confirmCancellation = () => {
+    if (!liveOrder || !session?.access_token) return;
+    const id = liveOrder.id;
+    const token = session.access_token;
+    Alert.alert("Batalkan pesanan?", "Pesanan yang dibatalkan tidak dapat diproses kembali.", [
+      { text: "Kembali", style: "cancel" },
+      { text: "Batalkan", style: "destructive", onPress: () => {
+        setIsCancelling(true);
+        void cancelOrder(id, token).then((order) => {
+          setLiveOrder((previous) => previous ? { ...previous, ...order } : order);
+          setLiveStatus(order.status);
+        }).catch((error: unknown) => {
+          Alert.alert("Pembatalan gagal", error instanceof Error ? error.message : "Silakan coba lagi.");
+        }).finally(() => setIsCancelling(false));
+      } },
+    ]);
+  };
+
   const currentStep = TRACKING_STEPS[currentStepIndex];
   const isAllCompleted = currentStepIndex === TRACKING_STEPS.length - 1;
+
+  const [isPrinting, setIsPrinting] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+
+  const receiptPayload = useMemo<OrderReceiptPayload>(
+    () => ({
+      orderNumber: liveOrder?.order_number || params.orderNumber || "PJ-DRAFT",
+      statusLabel: isCancelled ? "Pesanan Dibatalkan" : currentStep.badgeText,
+      serviceName: resolvedServiceName,
+      quantity: resolvedQuantity,
+      slotName: resolvedSlotName,
+      slotHours: resolvedSlotHours,
+      detergentName: resolvedDetergentName,
+      address: resolvedAddress,
+      paymentMethod: params.paymentMethod || (liveOrder?.payment_method === "qris_pickup" ? "QRIS saat Dijemput" : liveOrder?.payment_method === "cash_pickup" ? "Tunai saat Dijemput" : "Belum tercatat"),
+      grandTotalFormatted: formatRupiah(resolvedGrandTotal),
+      printedAt: new Date().toLocaleString("id-ID"),
+    }),
+    [
+      currentStep.badgeText,
+      isCancelled,
+      liveOrder?.order_number,
+      liveOrder?.payment_method,
+      params.orderNumber,
+      params.paymentMethod,
+      resolvedAddress,
+      resolvedDetergentName,
+      resolvedGrandTotal,
+      resolvedQuantity,
+      resolvedServiceName,
+      resolvedSlotHours,
+      resolvedSlotName,
+    ],
+  );
+
+  const handlePrintReceipt = async () => {
+    void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+    setIsPrinting(true);
+    try {
+      await printOrderReceipt(receiptPayload);
+      void triggerHapticNotification(Haptics.NotificationFeedbackType.Success);
+    } catch (error) {
+      void triggerHapticNotification(Haptics.NotificationFeedbackType.Error);
+      Alert.alert(
+        "Gagal Mencetak Struk",
+        error instanceof Error
+          ? error.message
+          : "Dialog cetak tidak tersedia di perangkat ini.",
+      );
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
+  const handleShareReceiptPdf = async () => {
+    void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+    setIsSharing(true);
+    try {
+      const result = await shareOrderReceiptPdf(receiptPayload);
+      if (!result.shared) {
+        Alert.alert(
+          "Berbagi Tidak Tersedia",
+          `File PDF berhasil dibuat di perangkat (${result.uri}), namun fitur berbagi tidak didukung pada platform ini.`,
+        );
+      } else {
+        void triggerHapticNotification(
+          Haptics.NotificationFeedbackType.Success,
+        );
+      }
+    } catch (error) {
+      void triggerHapticNotification(Haptics.NotificationFeedbackType.Error);
+      Alert.alert(
+        "Gagal Membagikan PDF",
+        error instanceof Error
+          ? error.message
+          : "File PDF struk tidak dapat dibuat.",
+      );
+    } finally {
+      setIsSharing(false);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
@@ -118,7 +322,10 @@ export default function OrderTrackingScreen() {
           accessibilityRole="button"
           accessibilityLabel="Tutup pelacakan pesanan dan kembali ke katalog"
           onPress={handleFinishAndClose}
-          style={({ pressed }) => [styles.headerTouch, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.headerTouch,
+            pressed && styles.pressed,
+          ]}
         >
           <View style={styles.homeIconSurface}>
             <Home size={18} color={COLORS.brandBlueDark} />
@@ -134,30 +341,49 @@ export default function OrderTrackingScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Live Status Hero Card */}
-        <View style={styles.heroCard}>
+        <View
+          style={[styles.heroCard, isCancelled && styles.heroCardCancelled]}
+        >
           <View style={styles.heroTopRow}>
-            <View style={styles.statusBadge}>
-              <CheckCircle2 size={16} color={COLORS.success} />
+            <View
+              style={[
+                styles.statusBadge,
+                isCancelled && styles.statusBadgeCancelled,
+              ]}
+            >
+              <CheckCircle2
+                size={16}
+                color={isCancelled ? COLORS.error : COLORS.success}
+              />
               <Text
                 style={[
                   styles.statusBadgeText,
-                  isAllCompleted && styles.statusBadgeTextCompleted,
+                  isAllCompleted &&
+                    !isCancelled &&
+                    styles.statusBadgeTextCompleted,
+                  isCancelled && styles.statusBadgeTextCancelled,
                 ]}
               >
-                {currentStep.badgeText}
+                {isCancelled ? "Pesanan Dibatalkan" : currentStep.badgeText}
               </Text>
             </View>
 
             <View style={styles.timerBadge}>
               <Clock size={13} color={COLORS.textSecondary} />
               <Text style={styles.timerBadgeText}>
-                {params.status ?? "Status dari pesanan"}
+                {effectiveStatus ?? "Status dari pesanan"}
               </Text>
             </View>
           </View>
 
-          <Text style={styles.heroStepTitle}>{currentStep.title}</Text>
-          <Text style={styles.heroStepDesc}>{currentStep.description}</Text>
+          <Text style={styles.heroStepTitle}>
+            {isCancelled ? "Pesanan Dibatalkan" : currentStep.title}
+          </Text>
+          <Text style={styles.heroStepDesc}>
+            {isCancelled
+              ? "Pesanan ini telah dibatalkan. Silakan buat pesanan baru jika masih membutuhkan layanan laundry."
+              : currentStep.description}
+          </Text>
 
           {/* Progress Bar Horizontal */}
           <View style={styles.progressBarBackground}>
@@ -177,9 +403,34 @@ export default function OrderTrackingScreen() {
           Timeline Stepper: "Penjemputan" -> "Sedang Dicuci" -> "Selesai"
         */}
         <View style={styles.card}>
-          <Text style={styles.cardSectionTitle}>
-            Tahapan Pelacakan Cucian
-          </Text>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.cardSectionTitleNoMargin}>
+              Tahapan Pelacakan Cucian
+            </Text>
+            {session?.access_token && params.orderNumber ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Perbarui status pesanan dari server"
+                disabled={isRefreshingStatus}
+                onPress={handleRefreshStatus}
+                style={({ pressed }) => [pressed && styles.pressed]}
+              >
+                <View style={styles.refreshStatusButton}>
+                  {isRefreshingStatus ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={COLORS.brandBlueDark}
+                    />
+                  ) : (
+                    <RefreshCw size={14} color={COLORS.brandBlueDark} />
+                  )}
+                  <Text style={styles.refreshStatusText}>
+                    {isRefreshingStatus ? "Memuat..." : "Perbarui"}
+                  </Text>
+                </View>
+              </Pressable>
+            ) : null}
+          </View>
 
           <View style={styles.timelineList}>
             {TRACKING_STEPS.map((step, idx) => {
@@ -188,7 +439,7 @@ export default function OrderTrackingScreen() {
               const StepIcon = step.icon;
 
               return (
-                <View key={step.stepIndex} style={styles.timelineItem}>
+                <View key={step.statusKey} style={styles.timelineItem}>
                   <View style={styles.timelineLeftColumn}>
                     {/* Circle Node */}
                     <View
@@ -248,37 +499,143 @@ export default function OrderTrackingScreen() {
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Layanan:</Text>
             <Text style={styles.infoVal}>
-              {params.serviceName || "Kiloan Komplit"} ({params.quantity || "3 kg"})
+              {resolvedServiceName} ({resolvedQuantity})
             </Text>
           </View>
 
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Slot Jadwal:</Text>
             <Text style={styles.infoVal}>
-              {params.slotName || "Slot Pagi"} ({params.slotHours || "09:00 - 11:30"})
+              {resolvedSlotHours
+                ? `${resolvedSlotName} (${resolvedSlotHours})`
+                : resolvedSlotName}
             </Text>
           </View>
 
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Formula Pewangi:</Text>
-            <Text style={styles.infoVal}>
-              {params.detergentName || "Lavender Relaxing"}
-            </Text>
+            <Text style={styles.infoVal}>{resolvedDetergentName}</Text>
           </View>
 
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Metode Pembayaran:</Text>
             <Text style={styles.infoVal}>
-              {params.paymentMethod || "QRIS Instan"}
+              {params.paymentMethod || (liveOrder?.payment_method === "qris_pickup" ? "QRIS saat Dijemput" : liveOrder?.payment_method === "cash_pickup" ? "Tunai saat Dijemput" : "Belum tercatat")}
+            </Text>
+          </View>
+
+          {params.outletName ? (
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Cabang Outlet:</Text>
+              <Text style={styles.infoVal}>{params.outletName}</Text>
+            </View>
+          ) : null}
+
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Status Pembayaran:</Text>
+            <Text style={styles.infoVal}>
+              {liveOrder?.payment_status === "paid" ? "Lunas" :
+                liveOrder?.payment_status === "unpaid" ? "Belum dibayar" : "Belum tercatat"}
             </Text>
           </View>
 
           <View style={styles.infoRow}>
             <Text style={styles.infoLabel}>Total Pembayaran:</Text>
             <Text style={styles.infoValBold}>
-              {formatRupiah(parseInt(params.grandTotal || "27000", 10))}
+              {formatRupiah(resolvedGrandTotal)}
             </Text>
           </View>
+        </View>
+
+        {canCancel ? (
+          <Pressable accessibilityRole="button" disabled={isCancelling}
+            onPress={confirmCancellation} style={styles.card}>
+            <Text style={styles.statusBadgeText}>
+              {isCancelling ? "Membatalkan..." : "Batalkan pesanan"}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {/* Aksi Struk Digital (expo-print & expo-sharing) */}
+        <View style={styles.card}>
+          <Text style={styles.cardSectionTitle}>Struk Digital Pesanan</Text>
+          <Text style={styles.receiptSubtitle}>
+            Cetak langsung atau simpan dan bagikan bukti transaksi dalam format
+            PDF.
+          </Text>
+          <View style={styles.receiptActionsRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cetak struk pesanan"
+              disabled={isPrinting || isSharing || !liveOrder}
+              onPress={handlePrintReceipt}
+              style={({ pressed }) => [
+                styles.receiptButtonTouch,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={[styles.receiptButton, styles.printButton]}>
+                {isPrinting ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={COLORS.brandBlueDark}
+                  />
+                ) : (
+                  <Printer size={16} color={COLORS.brandBlueDark} />
+                )}
+                <Text style={styles.printButtonText} numberOfLines={1}>
+                  {isPrinting ? "Menyiapkan..." : "Cetak Struk"}
+                </Text>
+              </View>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Bagikan struk pesanan dalam format PDF"
+              disabled={isPrinting || isSharing || !liveOrder}
+              onPress={handleShareReceiptPdf}
+              style={({ pressed }) => [
+                styles.receiptButtonTouch,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={[styles.receiptButton, styles.shareButton]}>
+                {isSharing ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Share2 size={16} color="#FFFFFF" />
+                )}
+                <Text style={styles.shareButtonText} numberOfLines={1}>
+                  {isSharing ? "Membuat PDF..." : "Bagikan PDF"}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+
+          {isAllCompleted && !isCancelled ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Beri ulasan untuk layanan ini"
+              onPress={() => {
+                void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+                router.push({
+                  pathname: "/outlets",
+                  params: { tab: "reviews" },
+                } as any);
+              }}
+              style={({ pressed }) => [
+                styles.reviewPromptTouch,
+                pressed && styles.pressed,
+              ]}
+            >
+              <View style={styles.reviewPromptButton}>
+                <Star size={15} color={COLORS.textOnWarm} />
+                <Text style={styles.reviewPromptText}>
+                  Puas dengan hasilnya? Beri Ulasan
+                </Text>
+              </View>
+            </Pressable>
+          ) : null}
         </View>
       </ScrollView>
 
@@ -303,7 +660,7 @@ export default function OrderTrackingScreen() {
             <Text style={styles.buttonText}>
               {isAllCompleted
                 ? "Selesai (Kembali ke Katalog)"
-                : "Tutup Pemantauan (router.dismiss)"}
+                : "Tutup Pemantauan"}
             </Text>
           </View>
         </Pressable>
@@ -364,6 +721,9 @@ const styles = StyleSheet.create({
     borderColor: COLORS.brandBlue,
     ...SHADOWS.card,
   },
+  heroCardCancelled: {
+    borderColor: COLORS.error,
+  },
   heroTopRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -379,6 +739,9 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: RADIUS.full,
   },
+  statusBadgeCancelled: {
+    backgroundColor: COLORS.errorSurface,
+  },
   statusBadgeText: {
     fontSize: 12,
     fontWeight: "700",
@@ -386,6 +749,9 @@ const styles = StyleSheet.create({
   },
   statusBadgeTextCompleted: {
     color: COLORS.success,
+  },
+  statusBadgeTextCancelled: {
+    color: COLORS.error,
   },
   timerBadge: {
     flexDirection: "row",
@@ -418,6 +784,34 @@ const styles = StyleSheet.create({
     height: "100%",
     backgroundColor: COLORS.brandBlue,
     borderRadius: 3,
+  },
+  cardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
+    gap: 8,
+  },
+  cardSectionTitleNoMargin: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+  },
+  refreshStatusButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: COLORS.brandBlueSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.brandBlue,
+  },
+  refreshStatusText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
   },
   card: {
     backgroundColor: COLORS.surfacePrimary,
@@ -514,6 +908,68 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.brandBlueDark,
     fontWeight: "800",
+  },
+  receiptSubtitle: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
+    marginBottom: 12,
+  },
+  receiptActionsRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  receiptButtonTouch: {
+    flex: 1,
+    minHeight: TOUCH_TARGET.min,
+  },
+  receiptButton: {
+    flex: 1,
+    minHeight: TOUCH_TARGET.min,
+    borderRadius: RADIUS.input,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+  },
+  printButton: {
+    backgroundColor: COLORS.brandBlueSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandBlue,
+  },
+  printButtonText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
+  },
+  shareButton: {
+    backgroundColor: COLORS.brandBlueDark,
+  },
+  shareButtonText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  reviewPromptTouch: {
+    marginTop: 10,
+  },
+  reviewPromptButton: {
+    minHeight: TOUCH_TARGET.min,
+    borderRadius: RADIUS.input,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: COLORS.brandOrangeSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandOrange,
+    paddingHorizontal: 12,
+  },
+  reviewPromptText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.textOnWarm,
   },
   bottomBar: {
     position: "absolute",

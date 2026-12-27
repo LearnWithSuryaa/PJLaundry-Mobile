@@ -1,11 +1,14 @@
+import * as Haptics from "expo-haptics";
 import {
   AlertTriangle,
   ArrowRight,
+  Building2,
   Calendar,
   Check,
   Clock,
   Droplets,
   MapPin,
+  Navigation,
   Sparkles,
   X,
 } from "lucide-react-native";
@@ -13,7 +16,9 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -27,18 +32,46 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import {
   DETERGENT_OPTIONS,
   formatRupiah,
+  isSlotAvailable,
   getUpcomingPickupDates,
   PICKUP_TIME_SLOTS,
 } from "../../features/services/servicesData";
 import { getServices } from "../../features/services/servicesApi";
 import type { LaundryService } from "../../features/services/servicesData";
+import { useAuth } from "../../features/auth/AuthProvider";
+import {
+  getSavedAddresses,
+  type SavedAddress,
+} from "../../features/profile/savedProfileStorage";
+import {
+  calculateDistanceKm,
+  type Coordinates,
+  formatDistanceKm,
+  requestCurrentLocation,
+  resolveReadableAddress,
+  triggerHapticImpact,
+  triggerHapticNotification,
+} from "../../features/device/deviceAccess";
+import { fetchOutlets } from "../../services/outletReviewService";
+import type { Outlet } from "../../types/api";
 import { COLORS, RADIUS, SHADOWS, SPACING, TOUCH_TARGET } from "../../theme/tokens";
 
 export default function OrderPickupFormScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ serviceId?: string; quantity?: string }>();
+  const { session } = useAuth();
+  const params = useLocalSearchParams<{
+    serviceId?: string;
+    quantity?: string;
+    promoCode?: string;
+    speedOption?: string;
+  }>();
   const [services, setServices] = useState<LaundryService[]>([]);
+  const [outlets, setOutlets] = useState<Outlet[]>([]);
+  const [outletError, setOutletError] = useState<string | null>(null);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [selectedOutletId, setSelectedOutletId] = useState<string>("");
+  const [userCoords, setUserCoords] = useState<Coordinates | null>(null);
   const [isLoadingService, setIsLoadingService] = useState(true);
   const [serviceError, setServiceError] = useState<string | null>(null);
 
@@ -47,8 +80,21 @@ export default function OrderPickupFormScreen() {
   }, [params.serviceId, services]);
 
   useEffect(() => {
-    getServices()
-      .then(setServices)
+    Promise.all([
+      getServices(),
+      fetchOutlets().catch(() => {
+        setOutletError("Outlet tidak dapat dimuat.");
+        return [] as Outlet[];
+      }),
+    ])
+      .then(([serviceList, outletList]) => {
+        setServices(serviceList);
+        const activeOutlets = outletList.filter((outlet) => outlet.is_active);
+        setOutlets(activeOutlets);
+        if (activeOutlets[0]) {
+          setSelectedOutletId(activeOutlets[0].id);
+        }
+      })
       .catch((error: unknown) => {
         setServiceError(
           error instanceof Error
@@ -59,6 +105,18 @@ export default function OrderPickupFormScreen() {
       .finally(() => setIsLoadingService(false));
   }, []);
 
+  const retryOutlets = async () => {
+    setOutletError(null);
+    try {
+      const active = (await fetchOutlets()).filter((outlet) => outlet.is_active);
+      setOutlets(active);
+      setSelectedOutletId(active[0]?.id ?? "");
+      if (!active.length) setOutletError("Belum ada outlet aktif.");
+    } catch {
+      setOutletError("Outlet tidak dapat dimuat.");
+    }
+  };
+
   const quantity = selectedService
     ? Math.max(
         selectedService.minOrder,
@@ -67,18 +125,68 @@ export default function OrderPickupFormScreen() {
       )
     : 1;
   // [MODUL 2 - useState]
-  const [selectedSlotId, setSelectedSlotId] = useState<string>("pagi");
+  const [selectedSlotId, setSelectedSlotId] = useState<string>(() =>
+    PICKUP_TIME_SLOTS.find((slot) => isSlotAvailable(slot, "today"))?.id ?? "pagi",
+  );
 
   // pewangi 
   const [selectedDetergentId, setSelectedDetergentId] = useState<string>("lavender");
 
   // State pendukung form penjemputan
-  const [selectedDateId, setSelectedDateId] = useState<string>("today");
-  const [pickupAddress, setPickupAddress] = useState<string>(
-    "Jl. Melati No. 18, Kebayoran Baru, Jakarta Selatan"
+  const [selectedDateId, setSelectedDateId] = useState<string>(() =>
+    PICKUP_TIME_SLOTS.some((slot) => isSlotAvailable(slot, "today")) ? "today" : "tomorrow",
   );
+  const [pickupAddress, setPickupAddress] = useState<string>("");
+
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    getSavedAddresses(session.user.id)
+      .then((list) => {
+        setSavedAddresses(list);
+        if (list[0]?.address) {
+          setPickupAddress(list[0].address);
+        }
+      })
+      .catch(() => undefined);
+  }, [session?.user?.id]);
   const [addressError, setAddressError] = useState<string | null>(null);
+  const [isLocatingAddress, setIsLocatingAddress] = useState<boolean>(false);
+  const [locationNotice, setLocationNotice] = useState<string | null>(null);
+  const [canOpenLocationSettings, setCanOpenLocationSettings] = useState<boolean>(false);
   const [orderNotes, setOrderNotes] = useState<string>("");
+
+  const handleUseCurrentLocation = async () => {
+    void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+    setIsLocatingAddress(true);
+    setLocationNotice(null);
+    setCanOpenLocationSettings(false);
+
+    const result = await requestCurrentLocation();
+    if (!result.ok) {
+      setIsLocatingAddress(false);
+      setLocationNotice(result.message);
+      setCanOpenLocationSettings(result.canOpenSettings);
+      void triggerHapticNotification(Haptics.NotificationFeedbackType.Warning);
+      return;
+    }
+
+    const resolvedAddress = await resolveReadableAddress(result.coords);
+    setUserCoords(result.coords);
+    if (outlets.length > 0) {
+      const nearest = [...outlets].sort(
+        (a, b) =>
+          calculateDistanceKm(result.coords, { latitude: a.latitude, longitude: a.longitude }) -
+          calculateDistanceKm(result.coords, { latitude: b.latitude, longitude: b.longitude }),
+      )[0];
+      if (nearest) {
+        setSelectedOutletId(nearest.id);
+      }
+    }
+    setPickupAddress(resolvedAddress);
+    setAddressError(null);
+    setIsLocatingAddress(false);
+    void triggerHapticNotification(Haptics.NotificationFeedbackType.Success);
+  };
 
   //  harga dan ongkir 
   const [subtotalService, setSubtotalService] = useState<number>(0);
@@ -88,13 +196,19 @@ export default function OrderPickupFormScreen() {
 
   const pickupDates = useMemo(() => getUpcomingPickupDates(), []);
 
+  const isExpressUpgrade =
+    params.speedOption === "express" &&
+    Boolean(selectedService) &&
+    !selectedService?.isExpress;
+
   // [MODUL 2 - useEffect]
   // Otomatis hitung total harga + ongkir + biaya detergen secara reaktif
   // ketika quantity, paket layanan, atau opsi detergen berubah
   useEffect(() => {
     const timerId = setTimeout(() => {
       if (!selectedService) return;
-      const baseSubtotal = selectedService.price * quantity;
+      const unitPrice = selectedService.price + (isExpressUpgrade ? 5000 : 0);
+      const baseSubtotal = unitPrice * quantity;
       const detergent = DETERGENT_OPTIONS.find((d) => d.id === selectedDetergentId);
       const extraDetergent = detergent ? detergent.extraPrice : 0;
 
@@ -109,7 +223,7 @@ export default function OrderPickupFormScreen() {
     }, 0);
 
     return () => clearTimeout(timerId);
-  }, [selectedService, quantity, selectedDetergentId]);
+  }, [selectedService, quantity, selectedDetergentId, isExpressUpgrade]);
 
   // ==========================================================================
   // [MODUL 2 - Fungsi Router Lain]
@@ -131,11 +245,22 @@ export default function OrderPickupFormScreen() {
   // ==========================================================================
   const handleProceedToSummary = () => {
     if (!selectedService) return;
+    if (!selectedOutletId || !outlets.some((o) => o.id === selectedOutletId)) {
+      setLocationNotice("Outlet belum tersedia. Muat ulang halaman dan coba lagi.");
+      return;
+    }
+    const slot = PICKUP_TIME_SLOTS.find((s) => s.id === selectedSlotId);
+    if (!slot || !isSlotAvailable(slot, selectedDateId)) {
+      setLocationNotice("Slot sudah ditutup. Pilih tanggal atau slot lain.");
+      return;
+    }
     if (pickupAddress.trim().length < 8) {
       setAddressError("Alamat penjemputan wajib diisi lengkap (minimal 8 karakter).");
       return;
     }
     setAddressError(null);
+
+    const selectedOutlet = outlets.find((o) => o.id === selectedOutletId);
 
     // Navigasi ke Ringkasan Pembayaran dengan mengirimkan parameter
     router.push({
@@ -146,8 +271,13 @@ export default function OrderPickupFormScreen() {
         slotId: selectedSlotId,
         detergentId: selectedDetergentId,
         dateId: selectedDateId,
+        pickupDate: pickupDates.find((d) => d.id === selectedDateId)?.isoDate ?? "",
         address: pickupAddress,
         notes: orderNotes,
+        outletId: selectedOutlet?.id ?? "",
+        outletName: selectedOutlet?.name ?? "",
+        promoCode: params.promoCode ?? "",
+        speedOption: isExpressUpgrade ? "express" : "regular",
         subtotal: subtotalService.toString(),
         deliveryFee: deliveryFee.toString(),
         detergentFee: detergentFee.toString(),
@@ -166,6 +296,7 @@ export default function OrderPickupFormScreen() {
           <Text style={styles.sectionSubtitle}>
             {serviceError ?? "Kembali ke katalog dan pilih layanan yang tersedia."}
           </Text>
+
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Kembali ke katalog layanan"
@@ -229,7 +360,8 @@ export default function OrderPickupFormScreen() {
             </Text>
           </View>
           <Text style={styles.serviceSubDetail}>
-            Jumlah: {quantity} {selectedService.unit} · Durasi: {selectedService.duration}
+            Jumlah: {quantity} {selectedService.unit} · Durasi:{" "}
+            {isExpressUpgrade ? "Express Kilat (6 Jam)" : selectedService.duration}
           </Text>
         </View>
 
@@ -239,6 +371,80 @@ export default function OrderPickupFormScreen() {
             <MapPin size={18} color={COLORS.brandBlue} />
             <Text style={styles.sectionTitle}>Alamat Penjemputan</Text>
           </View>
+
+          {savedAddresses.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.savedAddressChipsRow}
+            >
+              {savedAddresses.map((saved) => {
+                const isUsed = pickupAddress === saved.address;
+                return (
+                  <Pressable
+                    key={saved.id}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+                      setPickupAddress(saved.address);
+                      setAddressError(null);
+                    }}
+                    style={({ pressed }) => [pressed && styles.pressed]}
+                  >
+                    <View
+                      style={[
+                        styles.savedAddressChip,
+                        isUsed && styles.savedAddressChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.savedAddressChipText,
+                          isUsed && styles.savedAddressChipTextActive,
+                        ]}
+                      >
+                        {saved.label}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Gunakan lokasi perangkat saat ini untuk alamat penjemputan"
+            disabled={isLocatingAddress}
+            onPress={handleUseCurrentLocation}
+            style={({ pressed }) => [pressed && styles.pressed]}
+          >
+            <View style={styles.useLocationButton}>
+              {isLocatingAddress ? (
+                <ActivityIndicator size="small" color={COLORS.brandBlueDark} />
+              ) : (
+                <Navigation size={15} color={COLORS.brandBlueDark} />
+              )}
+              <Text style={styles.useLocationButtonText}>
+                {isLocatingAddress ? "Mengambil Lokasi GPS..." : "Gunakan Lokasi Saat Ini"}
+              </Text>
+            </View>
+          </Pressable>
+
+          {locationNotice ? (
+            <View style={styles.locationWarningBox}>
+              <Text style={styles.locationWarningText}>{locationNotice}</Text>
+              {canOpenLocationSettings ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void Linking.openSettings()}
+                  style={styles.settingsLinkButton}
+                >
+                  <Text style={styles.settingsLinkText}>Buka Pengaturan</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
           <TextInput
             style={[
@@ -263,6 +469,81 @@ export default function OrderPickupFormScreen() {
           ) : null}
         </View>
 
+        {!isLoadingService && !outlets.length ? (
+          <View style={styles.sectionContainer}>
+            <Text style={styles.sectionSubtitle}>{outletError ?? "Belum ada outlet aktif."}</Text>
+            <Pressable accessibilityRole="button" onPress={() => void retryOutlets()}>
+              <Text style={styles.settingsLinkText}>Muat ulang outlet</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {outlets.length > 0 ? (
+          <View style={styles.sectionContainer}>
+            <View style={styles.sectionTitleRow}>
+              <Building2 size={18} color={COLORS.brandBlue} />
+              <Text style={styles.sectionTitle}>Pilih Cabang Outlet</Text>
+            </View>
+            <Text style={styles.sectionSubtitle}>
+              {userCoords
+                ? "Cabang terdekat otomatis dipilih berdasarkan lokasi GPS Anda:"
+                : "Pilih cabang PJLaundry yang menangani pesanan Anda:"}
+            </Text>
+            <View style={styles.slotsColumn}>
+              {outlets.map((outlet) => {
+                const isSelected = selectedOutletId === outlet.id;
+                const distanceKm = userCoords
+                  ? calculateDistanceKm(userCoords, {
+                      latitude: outlet.latitude,
+                      longitude: outlet.longitude,
+                    })
+                  : null;
+                return (
+                  <Pressable
+                    key={outlet.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => {
+                      void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+                      setSelectedOutletId(outlet.id);
+                    }}
+                    style={({ pressed }) => [
+                      styles.slotCard,
+                      isSelected && styles.slotCardActive,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <View style={styles.slotLeft}>
+                      <View
+                        style={[
+                          styles.radioCircle,
+                          isSelected && styles.radioCircleActive,
+                        ]}
+                      >
+                        {isSelected ? <View style={styles.radioInnerDot} /> : null}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[
+                            styles.slotName,
+                            isSelected && styles.slotNameActive,
+                          ]}
+                        >
+                          {outlet.name}
+                          {distanceKm !== null ? ` · ${formatDistanceKm(distanceKm)}` : ""}
+                        </Text>
+                        <Text style={styles.slotNote} numberOfLines={1}>
+                          {outlet.address}
+                        </Text>
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {/* Form Group 2: Tanggal Penjemputan */}
         <View style={styles.sectionContainer}>
           <View style={styles.sectionTitleRow}>
@@ -275,7 +556,11 @@ export default function OrderPickupFormScreen() {
               return (
                 <Pressable
                   key={d.id}
-                  onPress={() => setSelectedDateId(d.id)}
+                  onPress={() => {
+                    setSelectedDateId(d.id);
+                    const available = PICKUP_TIME_SLOTS.find((slot) => isSlotAvailable(slot, d.id));
+                    if (available) setSelectedSlotId(available.id);
+                  }}
                   style={({ pressed }) => [
                     styles.dateChip,
                     isActive && styles.dateChipActive,
@@ -319,12 +604,14 @@ export default function OrderPickupFormScreen() {
 
           <View style={styles.slotsColumn}>
             {PICKUP_TIME_SLOTS.map((slot) => {
-              const isSelected = selectedSlotId === slot.id;
+              const isAvailable = isSlotAvailable(slot, selectedDateId);
+              const isSelected = selectedSlotId === slot.id && isAvailable;
               return (
                 <Pressable
                   key={slot.id}
                   accessibilityRole="radio"
-                  accessibilityState={{ selected: isSelected }}
+                  accessibilityState={{ selected: isSelected, disabled: !isAvailable }}
+                  disabled={!isAvailable}
                   onPress={() => setSelectedSlotId(slot.id)}
                   style={({ pressed }) => [
                     styles.slotCard,
@@ -352,7 +639,7 @@ export default function OrderPickupFormScreen() {
                       >
                         {slot.slotName} ({slot.hours})
                       </Text>
-                      <Text style={styles.slotNote}>{slot.note}</Text>
+                      <Text style={styles.slotNote}>{isAvailable ? slot.note : "Slot sudah ditutup"}</Text>
                     </View>
                   </View>
                 </Pressable>
@@ -597,6 +884,76 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+  },
+  useLocationButton: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: COLORS.brandBlueSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandBlue,
+    borderRadius: RADIUS.input,
+    paddingHorizontal: SPACING.md,
+    marginBottom: SPACING.sm,
+  },
+  useLocationButtonText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
+  },
+  savedAddressChipsRow: {
+    gap: 8,
+    marginBottom: SPACING.sm,
+  },
+  savedAddressChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.surfacePrimary,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+  },
+  savedAddressChipActive: {
+    backgroundColor: COLORS.brandBlue,
+    borderColor: COLORS.brandBlue,
+  },
+  savedAddressChipText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
+  },
+  savedAddressChipTextActive: {
+    color: COLORS.textOnAccent,
+  },
+  locationWarningBox: {
+    backgroundColor: COLORS.warningSurface,
+    borderWidth: 1,
+    borderColor: COLORS.brandOrange,
+    borderRadius: RADIUS.input,
+    padding: SPACING.sm + 2,
+    marginBottom: SPACING.sm,
+    gap: 6,
+  },
+  locationWarningText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.textOnWarm,
+  },
+  settingsLinkButton: {
+    alignSelf: "flex-start",
+    backgroundColor: COLORS.surfacePrimary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.brandOrange,
+  },
+  settingsLinkText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.textOnWarm,
   },
   serviceName: {
     fontSize: 16,

@@ -164,8 +164,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     width: "100%",
-    maxWidth: 560,
-    alignSelf: "center",
   },
   header: {
     minHeight: 60,

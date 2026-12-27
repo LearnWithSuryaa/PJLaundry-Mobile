@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import {
   ArrowLeft,
   Banknote,
@@ -8,17 +9,19 @@ import {
   QrCode,
   ShieldCheck,
   Sparkles,
+  Tag,
   X,
 } from "lucide-react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -26,16 +29,28 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import {
   DETERGENT_OPTIONS,
   formatRupiah,
-  getUpcomingPickupDates,
   PICKUP_TIME_SLOTS,
 } from "../../features/services/servicesData";
 import {
   ApiRequestError,
-  createOrder,
+  quoteOrder,
+  type CreateOrderPayload,
+  type PriceBreakdown,
+  type OrderApiItem,
+  getPromos,
   getServiceById,
+  type LaundryPromo,
 } from "../../features/services/servicesApi";
+import {
+  getPendingCheckout, submitCheckout, resolvePendingCheckout,
+} from "../../features/services/checkoutSubmission";
 import type { LaundryService } from "../../features/services/servicesData";
 import { useAuth } from "../../features/auth/AuthProvider";
+import { sendInstantOrderNotification } from "../../features/device/notifications";
+import {
+  triggerHapticImpact,
+  triggerHapticNotification,
+} from "../../features/device/deviceAccess";
 import { COLORS, RADIUS, SHADOWS, SPACING, TOUCH_TARGET } from "../../theme/tokens";
 
 export default function OrderSummaryScreen() {
@@ -48,8 +63,13 @@ export default function OrderSummaryScreen() {
     slotId?: string;
     detergentId?: string;
     dateId?: string;
+    pickupDate?: string;
     address?: string;
     notes?: string;
+    outletId?: string;
+    outletName?: string;
+    promoCode?: string;
+    speedOption?: string;
     subtotal?: string;
     deliveryFee?: string;
     detergentFee?: string;
@@ -57,11 +77,18 @@ export default function OrderSummaryScreen() {
   }>();
 
   const [selectedService, setSelectedService] = useState<LaundryService | null>(null);
+  const [promos, setPromos] = useState<LaundryPromo[]>([]);
+  const [promoCodeInput, setPromoCodeInput] = useState<string>(params.promoCode ?? "");
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string>(params.promoCode ?? "");
   const [serviceError, setServiceError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
+    getPromos()
+      .then((list) => setPromos(list.filter((item) => item.is_active)))
+      .catch(() => undefined);
+
     if (!params.serviceId) {
       return;
     }
@@ -83,12 +110,6 @@ export default function OrderSummaryScreen() {
     (!params.serviceId ? "Layanan pesanan tidak ditemukan." : null);
 
   const quantity = parseInt(params.quantity || "1", 10);
-  const baseSubtotal =
-    parseInt(params.subtotal || "0", 10) ||
-    (selectedService?.price ?? 0) * quantity;
-  const initialDeliveryFee = parseInt(params.deliveryFee || "0", 10);
-  const initialDetergentFee = parseInt(params.detergentFee || "0", 10);
-
   const selectedSlot = useMemo(() => {
     return (
       PICKUP_TIME_SLOTS.find((s) => s.id === params.slotId) ??
@@ -107,28 +128,78 @@ export default function OrderSummaryScreen() {
   //  Pilihan metode bayar 
   const [paymentMethod, setPaymentMethod] = useState<"qris" | "tunai">("qris");
 
-  // State untuk biaya administrasi dan total final setelah penyesuaian metode bayar
-  const [adminFee, setAdminFee] = useState<number>(0);
-  const [grandTotal, setGrandTotal] = useState<number>(0);
+  const [quote, setQuote] = useState<{ key: string; price: PriceBreakdown } | null>(null);
+  const [quoteError, setQuoteError] = useState<{
+    key: string;
+    message: string;
+  } | null>(null);
+  const [quoteRevision, setQuoteRevision] = useState(0);
+  const submittingRef = useRef(false);
+  const [hasPendingCheckout, setHasPendingCheckout] = useState(false);
+  useFocusEffect(useCallback(() => {
+    let mounted = true;
+    if (session?.user.id) {
+      getPendingCheckout(session.user.id).then((pending) => {
+        if (mounted) setHasPendingCheckout(!!pending);
+      }).catch(() => undefined);
+    }
+    return () => { mounted = false; };
+  }, [session]));
+  const activePromo = useMemo(() => {
+    const code = appliedPromoCode.trim().toUpperCase();
+    return promos.find((item) => item.code.toUpperCase() === code) ?? null;
+  }, [appliedPromoCode, promos]);
 
-  // ==========================================================================
-  // [MODUL 2 - useEffect]
-  // Otomatis hitung total harga + ongkir + biaya admin metode bayar secara dinamis
-  // (misal QRIS bebas biaya admin Rp 0, sedangkan Tunai ada rounding/biaya verifikasi)
-  // ==========================================================================
+  const checkout = useMemo((): Omit<CreateOrderPayload, "request_key" | "expected_total"> | null => {
+    if (!selectedService || !params.outletId || !params.pickupDate) return null;
+    return {
+      pickup_address: params.address || "",
+      pickup_date: params.pickupDate,
+      pickup_slot: (params.slotId || "pagi") as "pagi",
+      outlet_id: params.outletId,
+      order_notes: params.notes?.trim() || undefined,
+      detergent_id: (params.detergentId || "regular") as CreateOrderPayload["detergent_id"],
+      express_upgrade: params.speedOption === "express" && !selectedService.isExpress,
+      promo_code: appliedPromoCode.trim().toUpperCase() || undefined,
+      payment_method: paymentMethod === "qris" ? "qris_pickup" : "cash_pickup",
+      items: [{ service_id: selectedService.id, quantity, notes: selectedDetergent.name }],
+    };
+  }, [selectedService, params.outletId, params.pickupDate, params.address, params.slotId,
+    params.notes, params.detergentId, params.speedOption, appliedPromoCode, paymentMethod,
+    quantity, selectedDetergent.name]);
+  const quoteKey = JSON.stringify(checkout);
+  const visibleQuoteError =
+    quoteError?.key === quoteKey ? quoteError.message : null;
   useEffect(() => {
-    const timerId = setTimeout(() => {
-      // Biaya admin: QRIS gratis (0), Tunai disiapkan tanpa biaya atau biaya verifikasi
-      const calculatedAdminFee = paymentMethod === "qris" ? 0 : 0;
-      const finalAmount =
-        baseSubtotal + initialDeliveryFee + initialDetergentFee + calculatedAdminFee;
-
-      setAdminFee(calculatedAdminFee);
-      setGrandTotal(finalAmount);
-    }, 0);
-
-    return () => clearTimeout(timerId);
-  }, [paymentMethod, baseSubtotal, initialDeliveryFee, initialDetergentFee]);
+    let current = true;
+    if (!checkout || !session?.access_token) {
+      return;
+    }
+    quoteOrder(checkout, session.access_token).then((price) => {
+      if (current) {
+        setQuote({ key: quoteKey, price });
+        setQuoteError(null);
+      }
+    }).catch((error: unknown) => {
+      if (current) {
+        setQuoteError({
+          key: quoteKey,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Estimasi tidak tersedia.",
+        });
+      }
+    });
+    return () => { current = false; };
+  }, [checkout, quoteKey, quoteRevision, session?.access_token]);
+  const price = quote?.key === quoteKey ? quote.price : null;
+  const baseSubtotal = (price?.service_subtotal ?? 0) + (price?.express_fee ?? 0);
+  const initialDeliveryFee = price?.delivery_fee ?? 0;
+  const initialDetergentFee = price?.detergent_fee ?? 0;
+  const promoDiscount = price?.discount ?? 0;
+  const adminFee = 0;
+  const grandTotal = price?.total ?? 0;
 
   // ==========================================================================
   // [MODUL 2 - push() & back()]
@@ -173,8 +244,35 @@ export default function OrderSummaryScreen() {
   // [MODUL 2 - push() & back()]
   // Navigasi router.push() dari Ringkasan Pembayaran -> Pemantauan Status Cuci
   // ==========================================================================
+  const openOrder = (order: OrderApiItem) => {
+    void sendInstantOrderNotification(order.order_number ?? order.id).catch(() => undefined);
+    router.push({
+      pathname: "/order/tracking",
+      params: { orderNumber: order.order_number ?? order.id, orderId: order.id, status: order.status },
+    });
+  };
+
+  const recoverCheckout = async (close: boolean) => {
+    if (!session?.access_token || submittingRef.current) return;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      const order = close
+        ? await resolvePendingCheckout(session.user.id, session.access_token)
+        : await submitCheckout(session.user.id, session.access_token);
+      setHasPendingCheckout(!!order);
+      if (order) openOrder(order);
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Checkout belum dapat diperiksa.");
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   const handleConfirmAndPay = async () => {
-    if (!selectedService) return;
+    if (!selectedService || !checkout || !price || submittingRef.current) return;
     const redirectParams = Object.entries(params)
       .filter(([, value]) => typeof value === "string")
       .map(
@@ -192,41 +290,17 @@ export default function OrderSummaryScreen() {
       return;
     }
 
+    void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Medium);
+    submittingRef.current = true;
     setIsSubmitting(true);
     setSubmitError(null);
     try {
-      const order = await createOrder(
-        {
-          service_id: selectedService.id,
-          quantity,
-          pickup_address: params.address || "",
-          pickup_date:
-            getUpcomingPickupDates().find((date) => date.id === params.dateId)
-              ?.fullDescription ?? params.dateId ?? "",
-          pickup_slot: params.slotId ?? "",
-          detergent_id: params.detergentId ?? "",
-          notes: params.notes,
-          payment_method: paymentMethod,
-        },
-        session.access_token,
-      );
-
-      router.push({
-        pathname: "/order/tracking",
-        params: {
-          orderNumber: order.order_number ?? order.id,
-          status: order.status,
-          serviceName: selectedService.name,
-          quantity: `${quantity} ${selectedService.unit}`,
-          slotName: selectedSlot.slotName,
-          slotHours: selectedSlot.hours,
-          detergentName: selectedDetergent.name,
-          address: params.address || "Alamat penjemputan",
-          paymentMethod:
-            paymentMethod === "qris" ? "QRIS Instan" : "Tunai saat Dijemput",
-          grandTotal: grandTotal.toString(),
-        },
+      const order = await submitCheckout(session.user.id, session.access_token, {
+        ...checkout, expected_total: price.total,
       });
+      setHasPendingCheckout(true);
+      void triggerHapticNotification(Haptics.NotificationFeedbackType.Success);
+      openOrder(order);
     } catch (error: unknown) {
       if (error instanceof ApiRequestError && error.status === 401) {
         try {
@@ -241,12 +315,22 @@ export default function OrderSummaryScreen() {
         return;
       }
 
+      void triggerHapticNotification(Haptics.NotificationFeedbackType.Error);
       setSubmitError(
-        error instanceof Error
-          ? error.message
-          : "Pesanan tidak dapat dibuat. Silakan coba lagi.",
+        error instanceof ApiRequestError && error.validationErrors?.length
+          ? `Validasi request gagal: ${error.validationErrors
+              .map((issue) => issue.message)
+              .join("; ")}`
+          : error instanceof Error
+            ? error.message
+            : "Pesanan tidak dapat dibuat. Silakan coba lagi.",
       );
     } finally {
+      if (session?.user.id) {
+        const pending = await getPendingCheckout(session.user.id).catch(() => null);
+        setHasPendingCheckout(!!pending);
+      }
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -322,6 +406,20 @@ export default function OrderSummaryScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
+        {hasPendingCheckout ? (
+          <View style={styles.card}>
+            <Text style={styles.cardHeaderTitle}>Checkout belum selesai</Text>
+            <Text style={styles.promoHintText}>
+              Periksa permintaan sebelumnya sebelum membuat pesanan baru.
+            </Text>
+            <Text style={styles.promoApplyText} onPress={() => void recoverCheckout(false)}>
+              Ulangi permintaan
+            </Text>
+            <Text style={styles.promoApplyText} onPress={() => void recoverCheckout(true)}>
+              Periksa dan tutup permintaan
+            </Text>
+          </View>
+        ) : null}
         {submitError ? (
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>{submitError}</Text>
@@ -443,6 +541,118 @@ export default function OrderSummaryScreen() {
         </View>
 
 
+        {/* Card Voucher / Kode Promo */}
+        <View style={styles.card}>
+          <View style={styles.promoHeaderRow}>
+            <Tag size={16} color={COLORS.brandBlueDark} />
+            <Text style={styles.cardHeaderTitleNoMargin}>Kode Promo & Voucher</Text>
+          </View>
+          <View style={styles.promoInputRow}>
+            <TextInput
+              style={styles.promoInput}
+              value={promoCodeInput}
+              onChangeText={setPromoCodeInput}
+              placeholder="Masukkan kode promo (misal: KILATHEMAT)"
+              placeholderTextColor={COLORS.textDisabled}
+              autoCapitalize="characters"
+            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+                setAppliedPromoCode(promoCodeInput.trim());
+              }}
+              style={({ pressed }) => [pressed && styles.pressed]}
+            >
+              <View style={styles.promoApplyButton}>
+                <Text style={styles.promoApplyText}>Pakai</Text>
+              </View>
+            </Pressable>
+          </View>
+
+          {promos.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.promoChipsRow}
+            >
+              {promos.map((promo) => {
+                const isSelected = appliedPromoCode.toUpperCase() === promo.code.toUpperCase();
+                return (
+                  <Pressable
+                    key={promo.id}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
+                      const next = isSelected ? "" : promo.code;
+                      setPromoCodeInput(next);
+                      setAppliedPromoCode(next);
+                    }}
+                    style={({ pressed }) => [pressed && styles.pressed]}
+                  >
+                    <View
+                      style={[
+                        styles.promoChip,
+                        isSelected && styles.promoChipActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.promoChipText,
+                          isSelected && styles.promoChipTextActive,
+                        ]}
+                      >
+                        {promo.code}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+
+          {activePromo ? (
+            <Text style={styles.promoHintText}>
+              {[
+                activePromo.first_order_only ? "Pesanan pertama" : "",
+                activePromo.max_uses_per_user != null ? `Maks. ${activePromo.max_uses_per_user} kali per pelanggan` : "",
+                activePromo.remaining_uses != null ? `Sisa ${activePromo.remaining_uses} penggunaan` : "",
+                activePromo.express_only ? "Layanan express" : "",
+                activePromo.eligible_categories?.length ? activePromo.eligible_categories.join(", ") : "",
+                `Min. ${formatRupiah(activePromo.min_order_amount)}`,
+              ].filter(Boolean).join(" · ")}
+            </Text>
+          ) : null}
+          {appliedPromoCode ? (
+            <>
+              <Text style={promoDiscount > 0 ? styles.promoSuccessText : styles.promoHintText}>
+                {promoDiscount > 0
+                  ? `Promo ${appliedPromoCode.toUpperCase()} diterapkan: hemat ${formatRupiah(promoDiscount)}`
+                  : visibleQuoteError ?? "Memeriksa kelayakan promo..."}
+              </Text>
+              <Text style={styles.promoHintText} onPress={() => {
+                setAppliedPromoCode("");
+                setPromoCodeInput("");
+              }}>Hapus promo</Text>
+            </>
+          ) : null}
+        </View>
+
+        {paymentMethod === "qris" ? (
+          <View style={styles.qrisCard}>
+            <View style={styles.qrisIconTile}>
+              <QrCode size={36} color={COLORS.brandBlueDark} />
+            </View>
+            <View style={styles.qrisInfo}>
+              <Text style={styles.qrisTitle}>Pembayaran QRIS saat Penjemputan</Text>
+              <Text style={styles.qrisDesc}>
+                Scan kode QRIS melalui aplikasi e-wallet atau mobile banking saat kurir tiba, sebesar{" "}
+                <Text style={styles.qrisAmount}>{formatRupiah(grandTotal)}</Text>.
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
         {/* 
           [MODUL 2 - useEffect]
           Rincian Perhitungan Tagihan Hasil Otomatis useEffect
@@ -487,6 +697,15 @@ export default function OrderSummaryScreen() {
             </Text>
           </View>
 
+          {promoDiscount > 0 ? (
+            <View style={styles.detailRow}>
+              <Text style={styles.detailLabel}>Potongan Promo ({activePromo?.code})</Text>
+              <Text style={styles.promoDiscountVal}>
+                -{formatRupiah(promoDiscount)}
+              </Text>
+            </View>
+          ) : null}
+
           <View style={styles.divider} />
 
           <View style={styles.totalRow}>
@@ -516,9 +735,19 @@ export default function OrderSummaryScreen() {
         ]}
       >
         <View style={styles.bottomBarLeft}>
+          {visibleQuoteError || submitError ? (
+            <Text style={styles.promoHintText} onPress={() => {
+              setSubmitError(null);
+              setQuote(null);
+              setQuoteRevision((n) => n + 1);
+            }}>Muat ulang estimasi</Text>
+          ) : null}
+          {visibleQuoteError ? (
+            <Text style={styles.promoHintText}>{visibleQuoteError}</Text>
+          ) : null}
           <Text style={styles.bottomTotalCaption}>Total Tagihan</Text>
           <Text style={styles.bottomTotalAmount}>
-            {formatRupiah(grandTotal)}
+            {price ? formatRupiah(grandTotal) : "Memuat estimasi..."}
           </Text>
         </View>
 
@@ -526,7 +755,7 @@ export default function OrderSummaryScreen() {
           accessibilityRole="button"
           accessibilityLabel="Konfirmasi dan bayar sekarang"
           onPress={handleConfirmAndPay}
-          disabled={isSubmitting}
+          disabled={isSubmitting || !price || hasPendingCheckout}
           style={({ pressed }) => [styles.payTouch, pressed && styles.pressed]}
         >
           <View style={styles.paySurface}>
@@ -724,6 +953,124 @@ const styles = StyleSheet.create({
   freeBadge: {
     color: COLORS.success,
     fontWeight: "700",
+  },
+  promoHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 10,
+  },
+  cardHeaderTitleNoMargin: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+  },
+  promoInputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  promoInput: {
+    flex: 1,
+    minHeight: 44,
+    backgroundColor: COLORS.bgPrimary,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+    borderRadius: RADIUS.input,
+    paddingHorizontal: 12,
+    fontSize: 13,
+    color: COLORS.textPrimary,
+  },
+  promoApplyButton: {
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.brandBlue,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  promoApplyText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  promoChipsRow: {
+    gap: 6,
+    marginTop: 10,
+  },
+  promoChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.brandOrangeSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandOrange,
+  },
+  promoChipActive: {
+    backgroundColor: COLORS.brandBlue,
+    borderColor: COLORS.brandBlue,
+  },
+  promoChipText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.textOnWarm,
+  },
+  promoChipTextActive: {
+    color: "#FFFFFF",
+  },
+  promoSuccessText: {
+    marginTop: 8,
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.success,
+  },
+  promoHintText: {
+    marginTop: 8,
+    fontSize: 12,
+    color: COLORS.warning,
+  },
+  promoDiscountVal: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.success,
+  },
+  qrisCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: COLORS.brandBlueSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandBlue,
+    borderRadius: RADIUS.card,
+    padding: 14,
+  },
+  qrisIconTile: {
+    width: 60,
+    height: 60,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.surfacePrimary,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  qrisInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  qrisTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
+  },
+  qrisDesc: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.textPrimary,
+    marginTop: 2,
+  },
+  qrisAmount: {
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
   },
   totalRow: {
     flexDirection: "row",
