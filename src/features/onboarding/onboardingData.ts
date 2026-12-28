@@ -1,13 +1,13 @@
 import {
   MapPin,
-  ShieldCheck,
+  Sparkles,
   Truck,
   type LucideIcon,
 } from "lucide-react-native";
 
 import { COLORS } from "../../theme/tokens";
 
-export type OnboardingVisualType = "pickup" | "tracking" | "care";
+export type OnboardingVisualType = "brand" | "order" | "tracking";
 
 export type OnboardingData = {
   id: string;
@@ -15,9 +15,7 @@ export type OnboardingData = {
   title: string;
   description: string;
   icon: LucideIcon;
-  illustrationColor: string;
   visualType: OnboardingVisualType;
-  badges: string[];
 };
 
 export const ONBOARDING_COLORS = {
@@ -36,40 +34,30 @@ export const ONBOARDING_COLORS = {
 
 export const ONBOARDING_STEPS: OnboardingData[] = [
   {
-    id: "pickup",
-    tag: "Layanan Antar Jemput",
-    title: "Bebas Repot, Cucian Dijemput ke Depan Pintu",
+    id: "welcome",
+    tag: "Selamat Datang",
+    title: "Solusi Laundry Modern dari Genggaman",
     description:
-      "Jadwalkan waktu penjemputan dari rumah atau kantor. Kurir PJLaundry siap mengambil cucian tepat waktu.",
+      "Cucian bersih, wangi tahan lama, dan diantar-jemput langsung ke pintu tanpa antre.",
+    icon: Sparkles,
+    visualType: "brand",
+  },
+  {
+    id: "order",
+    tag: "Pesan Cepat & Transparan",
+    title: "Atur Paket, Auto-GPS & Bayar QRIS Sekali Tap",
+    description:
+      "Pilih kiloan, kilat 6 jam, atau bed cover. Alamat terisi otomatis lewat GPS dan lebih hemat pakai promo.",
     icon: Truck,
-    illustrationColor: COLORS.brandOrangeSoft,
-    visualType: "pickup",
-    badges: ["Gratis Ongkir Terdekat", "Jadwal Fleksibel", "Konfirmasi Cepat"],
+    visualType: "order",
   },
   {
     id: "tracking",
-    tag: "Transparansi Proses",
-    title: "Pantau Status Cucian Secara Real-Time",
+    tag: "Live Tracking & Notifikasi",
+    title: "Pantau Progres Real-Time Hingga Siap Diantar",
     description:
-      "Ketahui setiap tahapan cucianmu langsung dari ponsel, mulai dari penimbangan berat hingga siap diantar kembali.",
+      "Terima notifikasi otomatis di setiap tahap, unduh struk PDF resmi, atau cek cabang outlet terdekat.",
     icon: MapPin,
-    illustrationColor: COLORS.brandBlueSoft,
     visualType: "tracking",
-    badges: ["Timbangan Akurat", "Update Berkala", "Riwayat Rapi"],
-  },
-  {
-    id: "care",
-    tag: "Jaminan Kualitas",
-    title: "Standar Higienis dengan Garansi Bersih",
-    description:
-      "Pakaian dicuci terpisah untuk setiap pelanggan dengan deterjen ramah serat kain dan setrika uap presisi.",
-    icon: ShieldCheck,
-    illustrationColor: COLORS.brandBlueSoft,
-    visualType: "care",
-    badges: [
-      "1 Mesin 1 Pelanggan",
-      "Deterjen Hipoalergenik",
-      "Garansi Cuci Ulang",
-    ],
   },
 ];

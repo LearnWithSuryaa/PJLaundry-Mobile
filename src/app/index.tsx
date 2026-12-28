@@ -4,6 +4,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,7 +15,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import BrandLogo from "../components/common/BrandLogo";
 import LiquidBackdrop from "../components/common/LiquidBackdrop";
-import ScalePressable from "../components/common/ScalePressable";
 import OnboardingActions from "../components/onboarding/OnboardingActions";
 import OnboardingStep from "../components/onboarding/OnboardingStep";
 import PaginationDots from "../components/onboarding/PaginationDots";
@@ -87,53 +87,60 @@ export default function OnboardingScreen() {
         </View>
       ) : (
         <View style={[styles.container, { paddingTop: insets.top + 8 }]}>
-          {/* Modern Minimal Top Bar */}
+          {/* Top Bar: hide small logo on Slide 1 so brand hero stays clean */}
           <View style={styles.header}>
-            <BrandLogo size={32} subtitle="Solusi Laundry Modern" />
+            {isFirstStep ? (
+              <View style={styles.headerSpacer} />
+            ) : (
+              <BrandLogo size={30} subtitle="Solusi Laundry Modern" />
+            )}
 
             <View style={styles.headerActions}>
-              <ScalePressable
+              <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Masuk atau daftar akun PJLaundry"
                 onPress={() => router.push("/auth")}
-                style={styles.loginTouchTarget}
+                style={({ pressed }) => [
+                  styles.loginTouchTarget,
+                  pressed && styles.pressedFade,
+                ]}
               >
                 <Text style={styles.loginText}>Masuk</Text>
-              </ScalePressable>
+              </Pressable>
 
               {!isLastStep ? (
-                <ScalePressable
+                <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Lewati pengenalan dan langsung ke katalog layanan"
                   onPress={handleSkip}
-                  style={styles.skipTouchTarget}
+                  style={({ pressed }) => [
+                    styles.skipTouchTarget,
+                    pressed && styles.pressedFade,
+                  ]}
                 >
                   <View style={styles.skipButtonSurface}>
                     <Text style={styles.skipText}>Lewati</Text>
                   </View>
-                </ScalePressable>
+                </Pressable>
               ) : null}
             </View>
           </View>
 
-          {/* Animated Center Content */}
+          {/* Main Flexible Content Area (Always fills middle cleanly) */}
           <ScrollView
+            style={styles.scrollView}
             contentContainerStyle={styles.scrollBody}
             showsVerticalScrollIndicator={false}
             bounces={false}
           >
-            <OnboardingStep
-              key={activeStep.id}
-              step={activeStep}
-              isCompact={isCompact}
-            />
+            <OnboardingStep step={activeStep} isCompact={isCompact} />
           </ScrollView>
 
-          {/* Refined Bottom Footer */}
+          {/* Bottom Footer (Always pinned neatly at bottom) */}
           <View
             style={[
               styles.footer,
-              { paddingBottom: Math.max(insets.bottom + 14, 28) },
+              { paddingBottom: Math.max(insets.bottom + 16, 28) },
             ]}
           >
             <PaginationDots
@@ -164,33 +171,36 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   header: {
-    minHeight: 56,
+    height: 56,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: LAYOUT.screenPadding,
-    paddingBottom: 6,
+  },
+  headerSpacer: {
+    width: 1,
+    height: 1,
   },
   headerActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
   },
   loginTouchTarget: {
     minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
   },
   loginText: {
     color: COLORS.brandBlueDark,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
   },
   skipTouchTarget: {
     minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
     justifyContent: "center",
     alignItems: "flex-end",
   },
@@ -208,6 +218,13 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "600",
   },
+  pressedFade: {
+    opacity: 0.72,
+  },
+  scrollView: {
+    flex: 1,
+    width: "100%",
+  },
   scrollBody: {
     flexGrow: 1,
     justifyContent: "center",
@@ -218,7 +235,6 @@ const styles = StyleSheet.create({
     width: "100%",
     paddingHorizontal: LAYOUT.screenPadding,
     paddingTop: 10,
-    alignItems: "stretch",
   },
   loadingContainer: {
     flex: 1,

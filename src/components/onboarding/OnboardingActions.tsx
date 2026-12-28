@@ -1,8 +1,8 @@
+import * as Haptics from "expo-haptics";
 import { ArrowLeft, ArrowRight } from "lucide-react-native";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { COLORS, LAYOUT, SHADOWS, TOUCH_TARGET } from "../../theme/tokens";
-import ScalePressable from "../common/ScalePressable";
+import { COLORS, LAYOUT, SHADOWS } from "../../theme/tokens";
 
 type OnboardingActionsProps = {
   isFirstStep: boolean;
@@ -10,6 +10,8 @@ type OnboardingActionsProps = {
   onContinue: () => void;
   onBack: () => void;
 };
+
+const BUTTON_HEIGHT = LAYOUT.controlHeight;
 
 export default function OnboardingActions({
   isFirstStep,
@@ -19,110 +21,99 @@ export default function OnboardingActions({
 }: OnboardingActionsProps) {
   const continueLabel = isLastStep ? "Mulai PJLaundry" : "Lanjut";
 
+  const triggerHaptic = (medium: boolean) => {
+    void Haptics.impactAsync(
+      medium
+        ? Haptics.ImpactFeedbackStyle.Medium
+        : Haptics.ImpactFeedbackStyle.Light,
+    ).catch(() => undefined);
+  };
+
   if (isFirstStep) {
     return (
-      <View style={styles.singleButtonContainer}>
-        <ScalePressable
+      <View style={styles.rowContainer}>
+        <Pressable
           accessibilityRole="button"
           accessibilityLabel="Lanjut ke langkah pengenalan berikutnya"
-          haptic="medium"
-          onPress={onContinue}
-          style={styles.fullWidthTouch}
+          onPress={() => {
+            triggerHaptic(true);
+            onContinue();
+          }}
+          style={({ pressed }) => [
+            styles.continueButton,
+            pressed && styles.buttonPressed,
+          ]}
         >
-          <View style={styles.continueSurface}>
-            <Text style={styles.continueText}>{continueLabel}</Text>
-            <ArrowRight size={18} color={COLORS.textOnAccent} strokeWidth={2.4} />
-          </View>
-        </ScalePressable>
+          <Text style={styles.continueText}>{continueLabel}</Text>
+          <ArrowRight size={18} color={COLORS.textOnAccent} strokeWidth={2.4} />
+        </Pressable>
       </View>
     );
   }
 
   return (
-    <View style={styles.dualButtonContainer}>
-      <View style={styles.backButtonWrapper}>
-        <ScalePressable
-          accessibilityRole="button"
-          accessibilityLabel="Kembali ke langkah sebelumnya"
-          onPress={onBack}
-          style={styles.fullSizeTouch}
-        >
-          <View style={styles.backButtonSurface}>
-            <ArrowLeft size={20} color={COLORS.textPrimary} strokeWidth={2.2} />
-          </View>
-        </ScalePressable>
-      </View>
+    <View style={styles.rowContainer}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Kembali ke langkah sebelumnya"
+        onPress={() => {
+          triggerHaptic(false);
+          onBack();
+        }}
+        style={({ pressed }) => [
+          styles.backButton,
+          pressed && styles.buttonPressed,
+        ]}
+      >
+        <ArrowLeft size={20} color={COLORS.textPrimary} strokeWidth={2.3} />
+      </Pressable>
 
-      <View style={styles.continueButtonWrapper}>
-        <ScalePressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            isLastStep
-              ? "Mulai menggunakan PJLaundry dan lihat katalog layanan"
-              : "Lanjut ke langkah pengenalan berikutnya"
-          }
-          haptic="medium"
-          onPress={onContinue}
-          style={styles.fullSizeTouch}
-        >
-          <View style={styles.continueSurface}>
-            <Text style={styles.continueText}>{continueLabel}</Text>
-            <ArrowRight size={18} color={COLORS.textOnAccent} strokeWidth={2.4} />
-          </View>
-        </ScalePressable>
-      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          isLastStep
+            ? "Mulai menggunakan PJLaundry dan lihat katalog layanan"
+            : "Lanjut ke langkah pengenalan berikutnya"
+        }
+        onPress={() => {
+          triggerHaptic(true);
+          onContinue();
+        }}
+        style={({ pressed }) => [
+          styles.continueButton,
+          pressed && styles.buttonPressed,
+        ]}
+      >
+        <Text style={styles.continueText}>{continueLabel}</Text>
+        <ArrowRight size={18} color={COLORS.textOnAccent} strokeWidth={2.4} />
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  singleButtonContainer: {
+  rowContainer: {
     width: "100%",
-    alignSelf: "stretch",
-  },
-  dualButtonContainer: {
-    width: "100%",
-    alignSelf: "stretch",
+    height: BUTTON_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
   },
-  backButtonWrapper: {
-    width: LAYOUT.controlHeight,
-    height: LAYOUT.controlHeight,
-    flexShrink: 0,
-  },
-  continueButtonWrapper: {
-    flex: 1,
-    minHeight: LAYOUT.controlHeight,
-    alignSelf: "stretch",
-  },
-  fullWidthTouch: {
-    width: "100%",
-    minHeight: LAYOUT.controlHeight,
-    alignSelf: "stretch",
-  },
-  fullSizeTouch: {
-    width: "100%",
-    height: "100%",
-    minHeight: TOUCH_TARGET.min,
-    alignSelf: "stretch",
-  },
-  backButtonSurface: {
-    width: LAYOUT.controlHeight,
-    height: LAYOUT.controlHeight,
+  backButton: {
+    width: BUTTON_HEIGHT,
+    height: BUTTON_HEIGHT,
     borderRadius: 16,
     backgroundColor: COLORS.surfacePrimary,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
+    borderWidth: 1.2,
     borderColor: COLORS.borderDefault,
     ...SHADOWS.subtle,
   },
-  continueSurface: {
-    width: "100%",
-    height: LAYOUT.controlHeight,
-    paddingHorizontal: LAYOUT.screenPadding,
+  continueButton: {
+    flex: 1,
+    height: BUTTON_HEIGHT,
+    paddingHorizontal: 20,
     borderRadius: 16,
     backgroundColor: COLORS.brandBlueDark,
     flexDirection: "row",
@@ -130,6 +121,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
     ...SHADOWS.card,
+  },
+  buttonPressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.98 }],
   },
   continueText: {
     color: COLORS.textOnAccent,
