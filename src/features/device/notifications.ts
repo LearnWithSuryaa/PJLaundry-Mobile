@@ -52,11 +52,21 @@ async function ensureNotificationPermission(): Promise<boolean> {
 }
 
 export async function registerForRemotePush(accessToken: string): Promise<string | null> {
-  if (
-    Platform.OS === "web" ||
-    !Device.isDevice ||
-    Constants.executionEnvironment === ExecutionEnvironment.StoreClient
-  ) return null;
+  if (Platform.OS === "web") return null;
+
+  if (!Device.isDevice) {
+    if (__DEV__) {
+      console.warn("[Push] Dilewati: push token hanya tersedia di perangkat fisik.");
+    }
+    return null;
+  }
+
+  if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
+    if (__DEV__) {
+      console.warn("[Push] Dilewati: gunakan Development Build, bukan Expo Go.");
+    }
+    return null;
+  }
 
   await ensureAndroidChannel(
     ORDER_UPDATES_CHANNEL_ID,
@@ -64,16 +74,26 @@ export async function registerForRemotePush(accessToken: string): Promise<string
     AndroidImportance.MAX,
   );
 
-  if (!(await ensureNotificationPermission())) return null;
+  if (!(await ensureNotificationPermission())) {
+    if (__DEV__) {
+      console.warn("[Push] Dilewati: izin notifikasi belum diberikan pengguna.");
+    }
+    return null;
+  }
 
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+  const projectId =
+    Constants.expoConfig?.extra?.eas?.projectId ??
+    Constants.easConfig?.projectId;
   if (!projectId) {
-    console.warn("Remote push perlu EAS projectId di app config.");
+    console.warn("[Push] Remote push memerlukan EAS projectId di app.json.");
     return null;
   }
 
   const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
   await registerPushToken(accessToken, token, Platform.OS as "ios" | "android");
+  if (__DEV__) {
+    console.log("[Push] Expo push token berhasil disimpan ke backend:", token);
+  }
   return token;
 }
 

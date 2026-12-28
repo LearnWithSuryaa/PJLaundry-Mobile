@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Stack, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -29,11 +29,14 @@ export default function OnboardingScreen() {
   const { width, height } = useWindowDimensions();
   const isCompact = width < 360 || height < 700;
 
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [isCheckingOnboarding, setIsCheckingOnboarding] = useState(true);
+  const [isCompleting, setIsCompleting] = useState(false);
   const isFirstStep = activeStepIndex === 0;
   const isLastStep = activeStepIndex === ONBOARDING_STEPS.length - 1;
-  const activeStep = ONBOARDING_STEPS[activeStepIndex];
+  const activeStep =
+    ONBOARDING_STEPS[activeStepIndex] ?? ONBOARDING_STEPS[0];
 
   useEffect(() => {
     AsyncStorage.getItem(ONBOARDING_COMPLETED_KEY)
@@ -49,8 +52,20 @@ export default function OnboardingScreen() {
   }, [router]);
 
   const completeOnboarding = async () => {
-    await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, "true");
+    if (isCompleting) return;
+    setIsCompleting(true);
+    try {
+      await AsyncStorage.setItem(ONBOARDING_COMPLETED_KEY, "true");
+    } catch {
+      // Proceed even when storage cannot be written.
+    }
     router.replace("/services");
+  };
+
+  const goToStep = (nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(nextIndex, ONBOARDING_STEPS.length - 1));
+    setActiveStepIndex(clamped);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
   const handleContinue = () => {
@@ -58,12 +73,12 @@ export default function OnboardingScreen() {
       void completeOnboarding();
       return;
     }
-    setActiveStepIndex((prev) => prev + 1);
+    goToStep(activeStepIndex + 1);
   };
 
   const handleBack = () => {
     if (isFirstStep) return;
-    setActiveStepIndex((prev) => prev - 1);
+    goToStep(activeStepIndex - 1);
   };
 
   const handleSkip = () => {
@@ -71,7 +86,7 @@ export default function OnboardingScreen() {
   };
 
   const handleSelectStep = (index: number) => {
-    setActiveStepIndex(index);
+    goToStep(index);
   };
 
   return (
@@ -128,6 +143,7 @@ export default function OnboardingScreen() {
 
           {/* Main Flexible Content Area (Always fills middle cleanly) */}
           <ScrollView
+            ref={scrollRef}
             style={styles.scrollView}
             contentContainerStyle={styles.scrollBody}
             showsVerticalScrollIndicator={false}
@@ -151,6 +167,7 @@ export default function OnboardingScreen() {
             <OnboardingActions
               isFirstStep={isFirstStep}
               isLastStep={isLastStep}
+              isBusy={isCompleting}
               onContinue={handleContinue}
               onBack={handleBack}
             />

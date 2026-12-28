@@ -7,7 +7,7 @@ import {
   type Href,
 } from "expo-router";
 import { useEffect, useRef } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { AuthProvider, useAuth } from "../features/auth/AuthProvider";
 import { appendNotificationHistory } from "../features/device/notificationHistory";
@@ -197,19 +197,39 @@ function RouteGuard() {
   useEffect(() => {
     if (isLoading || Platform.OS === "web") return;
     let cancelled = false;
+    let running = false;
+    let registered = false;
+    let attempts = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const accessToken = session?.access_token;
 
-    if (session?.access_token) {
-      void registerForRemotePush(session.access_token)
-        .then((token) => {
-          if (!cancelled && token)
-            registeredToken.current = {
-              token,
-              accessToken: session.access_token,
-            };
-        })
-        .catch((error: unknown) =>
-          console.warn("Registrasi push gagal:", error),
-        );
+    const register = async () => {
+      if (!accessToken || cancelled || running || registered) return;
+      running = true;
+      try {
+        const token = await registerForRemotePush(accessToken);
+        if (cancelled) return;
+        if (token) {
+          registered = true;
+          registeredToken.current = { token, accessToken };
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.warn("Pendaftaran notifikasi gagal.", error);
+          if (attempts < 4) {
+            const delay = Math.min(30000, 2000 * 2 ** attempts++);
+            retry = setTimeout(() => {
+              if (AppState.currentState === "active") void register();
+            }, delay);
+          }
+        }
+      } finally {
+        running = false;
+      }
+    };
+
+    if (accessToken) {
+      void register();
     } else if (registeredToken.current) {
       const registration = registeredToken.current;
       registeredToken.current = null;
@@ -219,8 +239,17 @@ function RouteGuard() {
       ).catch(() => undefined);
     }
 
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active" && !registered) {
+        if (retry) clearTimeout(retry);
+        attempts = 0;
+        void register();
+      }
+    });
     return () => {
       cancelled = true;
+      if (retry) clearTimeout(retry);
+      subscription.remove();
     };
   }, [isLoading, session?.access_token]);
 

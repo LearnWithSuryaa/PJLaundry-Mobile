@@ -1,18 +1,22 @@
 import { Stack, useFocusEffect, useRouter, type Href } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import {
+  AlertCircle,
   Bell,
   BellOff,
   CheckCheck,
   CheckCircle2,
+  ChevronRight,
   Clock,
+  RefreshCw,
   Trash2,
   Truck,
   WashingMachine,
   XCircle,
 } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   RefreshControl,
   StyleSheet,
@@ -20,14 +24,9 @@ import {
   View,
 } from "react-native";
 import Animated, {
-  FadeIn,
   FadeInDown,
-  FadeOut,
   useAnimatedScrollHandler,
-  useAnimatedStyle,
   useSharedValue,
-  withRepeat,
-  withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -58,66 +57,146 @@ import {
 
 type FilterTab = "all" | "unread" | "orders";
 
-const FILTER_TABS: readonly { id: FilterTab; label: string }[] = [
-  { id: "all", label: "Semua" },
-  { id: "unread", label: "Belum Dibaca" },
-  { id: "orders", label: "Pesanan" },
-];
+const formatShortOrderRef = (orderNumber: string) => {
+  const clean = orderNumber.replace(/^#/, "");
+  if (clean.length <= 14) return `#${clean}`;
+  return `#${clean.slice(0, 8)}…${clean.slice(-4)}`;
+};
 
-const formatTimestamp = (iso: string) => {
+const formatRelativeTime = (iso: string) => {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleString("id-ID", {
-    day: "numeric",
-    month: "short",
+
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const startOfItem = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  ).getTime();
+  const dayDiff = Math.round((startOfToday - startOfItem) / 86_400_000);
+
+  const time = date.toLocaleTimeString("id-ID", {
     hour: "2-digit",
     minute: "2-digit",
   });
+
+  if (dayDiff === 0) return time;
+  if (dayDiff === 1) return `Kemarin, ${time}`;
+  return `${date.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+  })}, ${time}`;
+};
+
+const getDayBucket = (iso: string): "Hari ini" | "Kemarin" | "Sebelumnya" => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Sebelumnya";
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const startOfItem = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+  ).getTime();
+  const dayDiff = Math.round((startOfToday - startOfItem) / 86_400_000);
+  if (dayDiff === 0) return "Hari ini";
+  if (dayDiff === 1) return "Kemarin";
+  return "Sebelumnya";
 };
 
 const getNotificationTone = (status?: string) => {
   const s = (status ?? "").toLowerCase();
   if (s === "completed" || s.includes("selesai")) {
-    return { bg: COLORS.successSurface, fg: COLORS.success, icon: CheckCircle2 };
+    return {
+      bg: COLORS.successSurface,
+      fg: COLORS.success,
+      label: "Selesai",
+      icon: CheckCircle2,
+    };
   }
   if (s === "cancelled" || s.includes("batal")) {
-    return { bg: COLORS.errorSurface, fg: COLORS.error, icon: XCircle };
+    return {
+      bg: COLORS.errorSurface,
+      fg: COLORS.error,
+      label: "Dibatalkan",
+      icon: XCircle,
+    };
   }
   if (s === "processing" || s.includes("cuci")) {
-    return { bg: COLORS.brandBlueSoft, fg: COLORS.brandBlueDark, icon: WashingMachine };
+    return {
+      bg: COLORS.brandBlueSoft,
+      fg: COLORS.brandBlueDark,
+      label: "Diproses",
+      icon: WashingMachine,
+    };
   }
   if (s === "pickup_scheduled") {
-    return { bg: COLORS.brandOrangeSoft, fg: COLORS.textOnWarm, icon: Truck };
+    return {
+      bg: COLORS.brandOrangeSoft,
+      fg: COLORS.textOnWarm,
+      label: "Penjemputan",
+      icon: Truck,
+    };
   }
-  if (s === "pending" || s === "confirmed") {
-    return { bg: COLORS.warningSurface, fg: COLORS.textOnWarm, icon: Clock };
+  if (s === "confirmed") {
+    return {
+      bg: COLORS.brandBlueSoft,
+      fg: COLORS.brandBlueDark,
+      label: "Dikonfirmasi",
+      icon: CheckCircle2,
+    };
   }
-  return { bg: COLORS.brandBlueSoft, fg: COLORS.brandBlueDark, icon: Bell };
+  if (s === "pending") {
+    return {
+      bg: COLORS.warningSurface,
+      fg: COLORS.textOnWarm,
+      label: "Menunggu",
+      icon: Clock,
+    };
+  }
+  return {
+    bg: COLORS.brandBlueSoft,
+    fg: COLORS.brandBlueDark,
+    label: "Info",
+    icon: Bell,
+  };
 };
 
 const buildOrderHistoryItem = (order: OrderApiItem): NotificationHistoryItem => {
-  const ref = order.order_number ?? order.id.slice(0, 8);
   const status = order.status.toLowerCase();
   const title =
     status === "completed"
-      ? `Pesanan #${ref} selesai`
+      ? "Cucian selesai dan siap diantar"
       : status === "cancelled"
-        ? `Pesanan #${ref} dibatalkan`
+        ? "Pesanan dibatalkan"
         : status === "processing"
-          ? `Pesanan #${ref} sedang dicuci`
+          ? "Cucian sedang diproses"
           : status === "pickup_scheduled"
-            ? `Penjemputan #${ref} terjadwal`
+            ? "Penjemputan cucian terjadwal"
             : status === "confirmed"
-              ? `Pesanan #${ref} dikonfirmasi`
-              : `Pesanan #${ref} diterima`;
+              ? "Pesanan dikonfirmasi outlet"
+              : "Pesanan berhasil diterima";
 
   const serviceName = order.items?.[0]?.service?.name ?? "Layanan PJLaundry";
+  const extraCount = (order.items?.length ?? 0) - 1;
+  const serviceSummary =
+    extraCount > 0 ? `${serviceName} +${extraCount} lainnya` : serviceName;
+
   const body =
     status === "completed"
-      ? `${serviceName} sudah selesai dan siap diambil atau diantar.`
+      ? `${serviceSummary} telah selesai dikerjakan. Ketuk untuk melihat rincian pesanan.`
       : status === "cancelled"
-        ? `Pesanan ${serviceName} telah dibatalkan.`
-        : `Status terbaru untuk ${serviceName}. Ketuk untuk memantau progres cucian.`;
+        ? `${serviceSummary} dibatalkan. Ketuk untuk melihat catatan pembatalan.`
+        : `${serviceSummary} sedang mengikuti jadwal layanan. Ketuk untuk memantau progres.`;
 
   return {
     id: `order-activity-${order.id}-${order.status}`,
@@ -131,37 +210,6 @@ const buildOrderHistoryItem = (order: OrderApiItem): NotificationHistoryItem => 
     screen: "/order/tracking",
   };
 };
-
-function HistorySkeleton() {
-  const pulse = useSharedValue(0.5);
-
-  useEffect(() => {
-    pulse.set(withRepeat(withTiming(1, { duration: 820 }), -1, true));
-  }, [pulse]);
-
-  const animStyle = useAnimatedStyle(() => ({ opacity: pulse.get() }));
-
-  return (
-    <Animated.View
-      entering={FadeIn.duration(180)}
-      exiting={FadeOut.duration(150)}
-      style={[styles.listGap, animStyle]}
-    >
-      {[0, 1, 2].map((i) => (
-        <View key={i} style={styles.card}>
-          <View style={styles.cardRow}>
-            <View style={styles.skeletonIcon} />
-            <View style={styles.skeletonBody}>
-              <View style={[styles.skeletonLine, { width: "68%", height: 14 }]} />
-              <View style={[styles.skeletonLine, { width: "92%", height: 12 }]} />
-              <View style={[styles.skeletonLine, { width: "38%", height: 11 }]} />
-            </View>
-          </View>
-        </View>
-      ))}
-    </Animated.View>
-  );
-}
 
 export default function NotificationHistoryScreen() {
   const router = useRouter();
@@ -179,18 +227,27 @@ export default function NotificationHistoryScreen() {
   const [orderItems, setOrderItems] = useState<NotificationHistoryItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
 
   const loadNotifications = useCallback(async () => {
+    setLoadError(null);
     try {
-      const [localHistory, myOrders] = await Promise.all([
-        getNotificationHistory(),
-        session?.access_token
-          ? getMyOrders(session.access_token).catch(() => [] as OrderApiItem[])
-          : Promise.resolve([] as OrderApiItem[]),
-      ]);
+      const localHistory = await getNotificationHistory();
       setStoredItems(localHistory);
-      setOrderItems(myOrders.slice(0, 15).map(buildOrderHistoryItem));
+
+      if (session?.access_token) {
+        try {
+          const myOrders = await getMyOrders(session.access_token);
+          setOrderItems(myOrders.slice(0, 15).map(buildOrderHistoryItem));
+        } catch {
+          setLoadError(
+            "Sebagian riwayat pesanan dari server gagal dimuat. Menampilkan notifikasi tersimpan di perangkat.",
+          );
+        }
+      } else {
+        setOrderItems([]);
+      }
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -203,7 +260,6 @@ export default function NotificationHistoryScreen() {
     }, [loadNotifications]),
   );
 
-  // Gabungkan notifikasi perangkat & aktivitas pesanan tanpa duplikat
   const allNotifications = useMemo(() => {
     const seenOrderKeys = new Set(
       storedItems
@@ -212,7 +268,11 @@ export default function NotificationHistoryScreen() {
     );
     const mergedOrders = orderItems.filter(
       (item) =>
-        !(item.orderNumber && item.status && seenOrderKeys.has(`${item.orderNumber}:${item.status}`)),
+        !(
+          item.orderNumber &&
+          item.status &&
+          seenOrderKeys.has(`${item.orderNumber}:${item.status}`)
+        ),
     );
     return [...storedItems, ...mergedOrders].sort(
       (a, b) =>
@@ -225,6 +285,11 @@ export default function NotificationHistoryScreen() {
     [allNotifications],
   );
 
+  const orderNotifCount = useMemo(
+    () => allNotifications.filter((item) => Boolean(item.orderNumber)).length,
+    [allNotifications],
+  );
+
   const filteredNotifications = useMemo(() => {
     if (activeFilter === "unread") {
       return allNotifications.filter((item) => !item.read);
@@ -234,6 +299,28 @@ export default function NotificationHistoryScreen() {
     }
     return allNotifications;
   }, [activeFilter, allNotifications]);
+
+  const groupedSections = useMemo(() => {
+    const buckets: Record<
+      "Hari ini" | "Kemarin" | "Sebelumnya",
+      NotificationHistoryItem[]
+    > = {
+      "Hari ini": [],
+      Kemarin: [],
+      Sebelumnya: [],
+    };
+    for (const item of filteredNotifications) {
+      buckets[getDayBucket(item.receivedAt)].push(item);
+    }
+    return (["Hari ini", "Kemarin", "Sebelumnya"] as const)
+      .map((label) => ({ label, items: buckets[label] }))
+      .filter((section) => section.items.length > 0);
+  }, [filteredNotifications]);
+
+  const storedIds = useMemo(
+    () => new Set(storedItems.map((i) => i.id)),
+    [storedItems],
+  );
 
   const handleRefresh = () => {
     setIsRefreshing(true);
@@ -277,8 +364,8 @@ export default function NotificationHistoryScreen() {
 
   const handleClearStored = () => {
     Alert.alert(
-      "Bersihkan riwayat notifikasi?",
-      "Semua notifikasi yang tersimpan di perangkat ini akan dihapus.",
+      "Bersihkan notifikasi tersimpan?",
+      "Semua notifikasi lokal yang tersimpan di perangkat ini akan dihapus.",
       [
         { text: "Batal", style: "cancel" },
         {
@@ -292,10 +379,11 @@ export default function NotificationHistoryScreen() {
     );
   };
 
-  const storedIds = useMemo(
-    () => new Set(storedItems.map((i) => i.id)),
-    [storedItems],
-  );
+  const tabs: { id: FilterTab; label: string; count: number }[] = [
+    { id: "all", label: "Semua", count: allNotifications.length },
+    { id: "unread", label: "Belum dibaca", count: unreadCount },
+    { id: "orders", label: "Pesanan", count: orderNotifCount },
+  ];
 
   return (
     <View style={styles.safeArea}>
@@ -307,8 +395,8 @@ export default function NotificationHistoryScreen() {
         title="Riwayat Notifikasi"
         subtitle={
           unreadCount > 0
-            ? `${unreadCount} notifikasi belum dibaca`
-            : `${allNotifications.length} pembaruan tercatat`
+            ? `${unreadCount} belum dibaca`
+            : `${allNotifications.length} aktivitas tercatat`
         }
         scrollY={scrollY}
         idPrefix="notif-header"
@@ -341,7 +429,7 @@ export default function NotificationHistoryScreen() {
         scrollEventThrottle={16}
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Math.max(insets.bottom + 24, 32) },
+          { paddingBottom: Math.max(insets.bottom + 28, 36) },
         ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -352,146 +440,260 @@ export default function NotificationHistoryScreen() {
           />
         }
       >
-        {/* Filter Bar + Clear Action */}
-        <View style={styles.toolbarRow}>
-          <View style={styles.filterGroup}>
-            {FILTER_TABS.map((tab) => {
-              const isActive = activeFilter === tab.id;
-              return (
-                <ScalePressable
-                  key={tab.id}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: isActive }}
-                  onPress={() => setActiveFilter(tab.id)}
-                  style={styles.chipTouch}
+        {/* Clean Single-Row Segmented Filter Bar */}
+        <View style={styles.segmentedBar} accessibilityRole="tablist">
+          {tabs.map((tab) => {
+            const isActive = activeFilter === tab.id;
+            return (
+              <ScalePressable
+                key={tab.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: isActive }}
+                onPress={() => setActiveFilter(tab.id)}
+                style={styles.segmentTouch}
+              >
+                <View
+                  style={[styles.segmentItem, isActive && styles.segmentActive]}
                 >
-                  <View
-                    style={[styles.chip, isActive && styles.chipActive]}
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      isActive && styles.segmentTextActive,
+                    ]}
+                    numberOfLines={1}
                   >
-                    <Text
+                    {tab.label}
+                  </Text>
+                  {tab.count > 0 ? (
+                    <View
                       style={[
-                        styles.chipText,
-                        isActive && styles.chipTextActive,
+                        styles.segmentBadge,
+                        isActive && styles.segmentBadgeActive,
                       ]}
                     >
-                      {tab.label}
-                    </Text>
-                  </View>
-                </ScalePressable>
-              );
-            })}
-          </View>
-
-          {storedItems.length > 0 ? (
-            <ScalePressable
-              accessibilityRole="button"
-              accessibilityLabel="Hapus semua riwayat notifikasi tersimpan"
-              onPress={handleClearStored}
-              style={styles.clearTouch}
-            >
-              <Text style={styles.clearText}>Bersihkan</Text>
-            </ScalePressable>
-          ) : null}
+                      <Text
+                        style={[
+                          styles.segmentBadgeText,
+                          isActive && styles.segmentBadgeTextActive,
+                        ]}
+                      >
+                        {tab.count > 99 ? "99+" : tab.count}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              </ScalePressable>
+            );
+          })}
         </View>
 
+        {/* Contextual Secondary Action Strip */}
+        {unreadCount > 0 || storedItems.length > 0 ? (
+          <View style={styles.actionStrip}>
+            <Text style={styles.actionStripHint}>
+              {unreadCount > 0
+                ? `${unreadCount} pembaruan baru menunggu dibaca`
+                : `${storedItems.length} notifikasi tersimpan di perangkat`}
+            </Text>
+            <View style={styles.actionStripButtons}>
+              {unreadCount > 0 ? (
+                <ScalePressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tandai semua dibaca"
+                  onPress={() => void handleMarkAllRead()}
+                  style={styles.inlineActionTouch}
+                >
+                  <Text style={styles.inlineActionPrimary}>Tandai dibaca</Text>
+                </ScalePressable>
+              ) : null}
+              {storedItems.length > 0 ? (
+                <ScalePressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Bersihkan notifikasi lokal"
+                  onPress={handleClearStored}
+                  style={styles.inlineActionTouch}
+                >
+                  <Text style={styles.inlineActionDanger}>Bersihkan</Text>
+                </ScalePressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Non-blocking Server Sync Warning */}
+        {loadError ? (
+          <View style={styles.errorBanner}>
+            <AlertCircle size={18} color={COLORS.error} />
+            <Text style={styles.errorBannerText}>{loadError}</Text>
+            <ScalePressable
+              accessibilityRole="button"
+              accessibilityLabel="Muat ulang riwayat notifikasi"
+              onPress={handleRefresh}
+              style={styles.retryTouch}
+            >
+              <RefreshCw size={15} color={COLORS.brandBlueDark} />
+            </ScalePressable>
+          </View>
+        ) : null}
+
         {isLoading ? (
-          <HistorySkeleton />
-        ) : filteredNotifications.length === 0 ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator size="small" color={COLORS.brandBlueDark} />
+            <Text style={styles.loadingText}>Memuat riwayat notifikasi…</Text>
+          </View>
+        ) : groupedSections.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconBadge}>
-              <BellOff size={28} color={COLORS.brandBlueDark} />
+              <BellOff size={26} color={COLORS.brandBlueDark} />
             </View>
             <Text style={styles.emptyTitle}>
               {activeFilter === "unread"
-                ? "Semua sudah dibaca"
-                : "Belum ada notifikasi"}
+                ? "Semua notifikasi sudah dibaca"
+                : activeFilter === "orders"
+                  ? "Belum ada aktivitas pesanan"
+                  : "Belum ada notifikasi masuk"}
             </Text>
             <Text style={styles.emptySubtitle}>
               {activeFilter === "unread"
-                ? "Tidak ada notifikasi baru yang belum Anda baca."
-                : "Pembaruan status penjemputan, pencucian, dan pesanan selesai akan muncul otomatis di sini."}
+                ? "Pembaruan status terbaru akan muncul otomatis saat pesanan Anda diproses."
+                : "Setiap perubahan status penjemputan, pencucian, hingga pesanan selesai akan tercatat rapi di sini."}
             </Text>
+            {activeFilter !== "all" ? (
+              <ScalePressable
+                accessibilityRole="button"
+                accessibilityLabel="Lihat semua notifikasi"
+                onPress={() => setActiveFilter("all")}
+                style={styles.emptyCtaTouch}
+              >
+                <View style={styles.emptyCtaButton}>
+                  <Text style={styles.emptyCtaText}>Lihat semua notifikasi</Text>
+                </View>
+              </ScalePressable>
+            ) : (
+              <ScalePressable
+                accessibilityRole="button"
+                accessibilityLabel="Lihat katalog layanan laundry"
+                onPress={() => router.push("/services")}
+                style={styles.emptyCtaTouch}
+              >
+                <View style={styles.emptyCtaButton}>
+                  <Text style={styles.emptyCtaText}>Lihat layanan laundry</Text>
+                </View>
+              </ScalePressable>
+            )}
           </View>
         ) : (
-          <View style={styles.listGap}>
-            {filteredNotifications.map((item, idx) => {
-              const tone = getNotificationTone(item.status);
-              const Icon = tone.icon;
-              const isDeletable = storedIds.has(item.id);
+          <View style={styles.sectionsStack}>
+            {groupedSections.map((section, sectionIdx) => (
+              <View key={section.label} style={styles.sectionBlock}>
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={styles.sectionHeading}>{section.label}</Text>
+                  <Text style={styles.sectionCount}>
+                    {section.items.length} item
+                  </Text>
+                </View>
 
-              return (
-                <Animated.View
-                  key={item.id}
-                  entering={FadeInDown.delay(Math.min(idx, 6) * 40).duration(260)}
-                >
-                  <ScalePressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Buka notifikasi ${item.title}`}
-                    scaleTo={0.98}
-                    onPress={() => void handleOpenItem(item)}
-                  >
-                    <View
-                      style={[
-                        styles.card,
-                        !item.read && styles.cardUnread,
-                      ]}
-                    >
-                      <View style={styles.cardRow}>
-                        <View
-                          style={[
-                            styles.iconBadge,
-                            { backgroundColor: tone.bg },
-                          ]}
+                <View style={styles.listGap}>
+                  {section.items.map((item, idx) => {
+                    const tone = getNotificationTone(item.status);
+                    const Icon = tone.icon;
+                    const isDeletable = storedIds.has(item.id);
+                    const animDelay = Math.min(sectionIdx * 3 + idx, 6) * 35;
+
+                    return (
+                      <Animated.View
+                        key={item.id}
+                        entering={FadeInDown.delay(animDelay).duration(220)}
+                        style={[styles.card, !item.read && styles.cardUnread]}
+                      >
+                        <ScalePressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Buka notifikasi ${item.title}`}
+                          scaleTo={0.985}
+                          onPress={() => void handleOpenItem(item)}
+                          style={styles.cardMainPress}
                         >
-                          <Icon size={18} color={tone.fg} />
-                        </View>
+                          <View style={styles.cardTopRow}>
+                            <View
+                              style={[
+                                styles.iconBadge,
+                                { backgroundColor: tone.bg },
+                              ]}
+                            >
+                              <Icon size={18} color={tone.fg} strokeWidth={2.2} />
+                            </View>
 
-                        <View style={styles.cardBody}>
-                          <View style={styles.titleRow}>
-                            <Text style={styles.cardTitle} numberOfLines={1}>
-                              {item.title}
-                            </Text>
-                            {!item.read ? (
-                              <View style={styles.unreadDot} />
-                            ) : null}
-                          </View>
-
-                          {item.body ? (
-                            <Text style={styles.cardMessage} numberOfLines={2}>
-                              {item.body}
-                            </Text>
-                          ) : null}
-
-                          <View style={styles.metaRow}>
-                            <Text style={styles.timestamp}>
-                              {formatTimestamp(item.receivedAt)}
-                            </Text>
-                            {item.orderNumber ? (
-                              <View style={styles.orderChip}>
-                                <Text style={styles.orderChipText}>
-                                  #{item.orderNumber}
+                            <View style={styles.cardContent}>
+                              <View style={styles.cardTitleRow}>
+                                <Text style={styles.cardTitle} numberOfLines={2}>
+                                  {item.title}
                                 </Text>
+                                {!item.read ? (
+                                  <View
+                                    style={styles.unreadPill}
+                                    accessibilityLabel="Belum dibaca"
+                                  >
+                                    <Text style={styles.unreadPillText}>Baru</Text>
+                                  </View>
+                                ) : null}
                               </View>
-                            ) : null}
+
+                              {item.body ? (
+                                <Text
+                                  style={styles.cardMessage}
+                                  numberOfLines={2}
+                                >
+                                  {item.body}
+                                </Text>
+                              ) : null}
+                            </View>
                           </View>
-                        </View>
+
+                          <View style={styles.cardFooter}>
+                            <View style={styles.footerLeft}>
+                              <Text style={styles.timestamp}>
+                                {formatRelativeTime(item.receivedAt)}
+                              </Text>
+                              {item.orderNumber ? (
+                                <View style={styles.orderChip}>
+                                  <Text style={styles.orderChipText}>
+                                    {formatShortOrderRef(item.orderNumber)}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+
+                            <View style={styles.footerRight}>
+                              <Text style={styles.openHint}>Detail</Text>
+                              <ChevronRight
+                                size={15}
+                                color={COLORS.brandBlueDark}
+                              />
+                            </View>
+                          </View>
+                        </ScalePressable>
 
                         {isDeletable ? (
-                          <ScalePressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`Hapus notifikasi ${item.title}`}
-                            onPress={() => void handleDeleteOne(item.id)}
-                            style={styles.deleteTouch}
-                          >
-                            <Trash2 size={16} color={COLORS.textSecondary} />
-                          </ScalePressable>
+                          <View style={styles.cardActionDivider}>
+                            <ScalePressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Hapus notifikasi ${item.title}`}
+                              onPress={() => void handleDeleteOne(item.id)}
+                              style={styles.deleteButton}
+                            >
+                              <Trash2 size={14} color={COLORS.error} />
+                              <Text style={styles.deleteButtonText}>
+                                Hapus dari perangkat
+                              </Text>
+                            </ScalePressable>
+                          </View>
                         ) : null}
-                      </View>
-                    </View>
-                  </ScalePressable>
-                </Animated.View>
-              );
-            })}
+                      </Animated.View>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
           </View>
         )}
       </Animated.ScrollView>
@@ -509,7 +711,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: LAYOUT.screenPadding,
-    paddingTop: SPACING.base,
+    paddingTop: SPACING.md,
     gap: SPACING.base,
   },
   headerActionTouch: {
@@ -529,52 +731,159 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     ...SHADOWS.subtle,
   },
-  toolbarRow: {
+  segmentedBar: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  filterGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 8,
-    flex: 1,
-  },
-  chipTouch: {
-    minHeight: 40,
-    justifyContent: "center",
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: RADIUS.full,
     backgroundColor: COLORS.surfacePrimary,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
+    padding: 4,
+    gap: 4,
+    ...SHADOWS.subtle,
   },
-  chipActive: {
+  segmentTouch: {
+    flex: 1,
+    minHeight: 42,
+    justifyContent: "center",
+  },
+  segmentItem: {
+    minHeight: 40,
+    borderRadius: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+    gap: 5,
+  },
+  segmentActive: {
     backgroundColor: COLORS.brandBlueDark,
-    borderColor: COLORS.brandBlueDark,
   },
-  chipText: {
+  segmentText: {
     fontSize: 12.5,
     fontWeight: "600",
     color: COLORS.textSecondary,
   },
-  chipTextActive: {
+  segmentTextActive: {
     color: COLORS.textOnAccent,
   },
-  clearTouch: {
-    minHeight: 40,
+  segmentBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 5,
+    backgroundColor: COLORS.surfaceSecondary,
+    alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 6,
   },
-  clearText: {
+  segmentBadgeActive: {
+    backgroundColor: "rgba(255, 255, 255, 0.22)",
+  },
+  segmentBadgeText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
+    fontVariant: ["tabular-nums"],
+  },
+  segmentBadgeTextActive: {
+    color: COLORS.textOnAccent,
+  },
+  actionStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 2,
+  },
+  actionStripHint: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "500",
+    color: COLORS.textSecondary,
+  },
+  actionStripButtons: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  inlineActionTouch: {
+    minHeight: 36,
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  inlineActionPrimary: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
+  },
+  inlineActionDanger: {
     fontSize: 12.5,
     fontWeight: "700",
     color: COLORS.error,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: COLORS.errorSurface,
+    borderRadius: RADIUS.input,
+    borderWidth: 1,
+    borderColor: "rgba(201, 54, 54, 0.22)",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: COLORS.error,
+    fontWeight: "500",
+  },
+  retryTouch: {
+    minWidth: 36,
+    minHeight: 36,
+    borderRadius: 10,
+    backgroundColor: COLORS.surfacePrimary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  loadingCard: {
+    backgroundColor: COLORS.surfaceCard,
+    borderRadius: RADIUS.card,
+    borderWidth: 1,
+    borderColor: COLORS.borderDefault,
+    paddingVertical: 36,
+    paddingHorizontal: 20,
+    alignItems: "center",
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 13.5,
+    fontWeight: "500",
+    color: COLORS.textSecondary,
+  },
+  sectionsStack: {
+    gap: SPACING.lg,
+  },
+  sectionBlock: {
+    gap: SPACING.sm,
+  },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 4,
+  },
+  sectionHeading: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+  },
+  sectionCount: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
+    fontVariant: ["tabular-nums"],
   },
   listGap: {
     gap: SPACING.md,
@@ -584,14 +893,18 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.card,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
-    padding: 14,
+    overflow: "hidden",
     ...SHADOWS.subtle,
   },
   cardUnread: {
-    backgroundColor: COLORS.surfaceTintedBlue,
-    borderColor: "rgba(36, 118, 188, 0.28)",
+    backgroundColor: "#F5FAFF",
+    borderColor: "rgba(36, 118, 188, 0.34)",
   },
-  cardRow: {
+  cardMainPress: {
+    padding: 15,
+    gap: 12,
+  },
+  cardTopRow: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 12,
@@ -604,76 +917,112 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     flexShrink: 0,
   },
-  cardBody: {
+  cardContent: {
     flex: 1,
     minWidth: 0,
     gap: 4,
   },
-  titleRow: {
+  cardTitleRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     justifyContent: "space-between",
     gap: 8,
   },
   cardTitle: {
     flex: 1,
     fontSize: 14.5,
+    lineHeight: 20,
     fontWeight: "700",
     color: COLORS.textPrimary,
   },
-  unreadDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  unreadPill: {
     backgroundColor: COLORS.brandBlueDark,
-    flexShrink: 0,
+    borderRadius: RADIUS.full,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginTop: 1,
+  },
+  unreadPillText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: COLORS.textOnAccent,
   },
   cardMessage: {
     fontSize: 13,
     lineHeight: 19,
     color: COLORS.textSecondary,
   },
-  metaRow: {
+  cardFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(36, 118, 188, 0.08)",
+  },
+  footerLeft: {
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
     gap: 8,
-    marginTop: 4,
+    flex: 1,
   },
   timestamp: {
-    fontSize: 11.5,
-    fontWeight: "500",
-    color: COLORS.textDisabled,
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
     fontVariant: ["tabular-nums"],
   },
   orderChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
     borderRadius: RADIUS.full,
-    backgroundColor: COLORS.surfaceSecondary,
+    backgroundColor: COLORS.brandBlueSoft,
   },
   orderChipText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "700",
     color: COLORS.brandBlueDark,
     fontVariant: ["tabular-nums"],
   },
-  deleteTouch: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
+  footerRight: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    marginRight: -8,
-    marginTop: -6,
+    gap: 2,
+  },
+  openHint: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.brandBlueDark,
+  },
+  cardActionDivider: {
+    borderTopWidth: 1,
+    borderTopColor: "rgba(36, 118, 188, 0.08)",
+    backgroundColor: "rgba(247, 249, 252, 0.7)",
+    paddingHorizontal: 15,
+  },
+  deleteButton: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 6,
+  },
+  deleteButtonText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
   },
   emptyCard: {
     backgroundColor: COLORS.surfaceCard,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
-    padding: SPACING["2xl"],
+    paddingVertical: SPACING["2xl"],
+    paddingHorizontal: SPACING.xl,
     alignItems: "center",
-    marginTop: SPACING.lg,
+    marginTop: SPACING.sm,
     ...SHADOWS.subtle,
   },
   emptyIconBadge: {
@@ -686,7 +1035,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   emptyTitle: {
-    fontSize: 17,
+    fontSize: 16.5,
     fontWeight: "700",
     color: COLORS.textPrimary,
     textAlign: "center",
@@ -697,19 +1046,24 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     textAlign: "center",
     marginTop: 6,
+    maxWidth: 300,
   },
-  skeletonIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: COLORS.surfaceSecondary,
+  emptyCtaTouch: {
+    marginTop: 18,
+    minHeight: TOUCH_TARGET.min,
+    justifyContent: "center",
   },
-  skeletonBody: {
-    flex: 1,
-    gap: 8,
+  emptyCtaButton: {
+    minHeight: 44,
+    paddingHorizontal: 20,
+    borderRadius: RADIUS.button,
+    backgroundColor: COLORS.brandBlueDark,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  skeletonLine: {
-    borderRadius: 6,
-    backgroundColor: COLORS.surfaceSecondary,
+  emptyCtaText: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: COLORS.textOnAccent,
   },
 });
