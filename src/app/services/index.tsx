@@ -59,19 +59,20 @@ function CatalogSkeleton() {
     <Animated.View
       entering={FadeIn.duration(180)}
       exiting={FadeOut.duration(160)}
-      style={[styles.skeletonList, animStyle]}
     >
-      <View style={styles.skeletonHero} />
-      {[0, 1, 2].map((i) => (
-        <View key={i} style={styles.skeletonCard}>
-          <View style={styles.skeletonCardLeft}>
-            <View style={[styles.skeletonLine, { width: "62%", height: 16 }]} />
-            <View style={[styles.skeletonLine, { width: "88%", height: 12 }]} />
-            <View style={[styles.skeletonLine, { width: "42%", height: 14 }]} />
+      <Animated.View style={[styles.skeletonList, animStyle]}>
+        <View style={styles.skeletonHero} />
+        {[0, 1, 2].map((i) => (
+          <View key={i} style={styles.skeletonCard}>
+            <View style={styles.skeletonCardLeft}>
+              <View style={[styles.skeletonLine, { width: "62%", height: 16 }]} />
+              <View style={[styles.skeletonLine, { width: "88%", height: 12 }]} />
+              <View style={[styles.skeletonLine, { width: "42%", height: 14 }]} />
+            </View>
+            <View style={styles.skeletonThumb} />
           </View>
-          <View style={styles.skeletonThumb} />
-        </View>
-      ))}
+        ))}
+      </Animated.View>
     </Animated.View>
   );
 }

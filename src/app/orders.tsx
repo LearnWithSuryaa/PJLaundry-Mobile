@@ -105,26 +105,27 @@ function OrdersSkeleton() {
     <Animated.View
       entering={FadeIn.duration(180)}
       exiting={FadeOut.duration(160)}
-      style={animatedStyle}
       accessibilityLabel="Memuat riwayat pesanan"
     >
-      {[0, 1, 2].map((key) => (
-        <View key={key} style={styles.orderCard}>
-          <View style={styles.skeletonRow}>
-            <View style={styles.skeletonCol}>
-              <View style={[styles.skeletonBlock, { width: 140, height: 14 }]} />
-              <View style={[styles.skeletonBlock, { width: 96, height: 11 }]} />
+      <Animated.View style={animatedStyle}>
+        {[0, 1, 2].map((key) => (
+          <View key={key} style={styles.orderCard}>
+            <View style={styles.skeletonRow}>
+              <View style={styles.skeletonCol}>
+                <View style={[styles.skeletonBlock, { width: 140, height: 14 }]} />
+                <View style={[styles.skeletonBlock, { width: 96, height: 11 }]} />
+              </View>
+              <View
+                style={[styles.skeletonBlock, { width: 72, height: 22, borderRadius: RADIUS.full }]}
+              />
             </View>
-            <View
-              style={[styles.skeletonBlock, { width: 72, height: 22, borderRadius: RADIUS.full }]}
-            />
+            <View style={styles.divider} />
+            <View style={[styles.skeletonBlock, { width: 180, height: 16 }]} />
+            <View style={[styles.skeletonBlock, { width: 70, height: 12, marginTop: SPACING.sm }]} />
+            <View style={[styles.skeletonBlock, { width: "100%", height: 40, marginTop: SPACING.base }]} />
           </View>
-          <View style={styles.divider} />
-          <View style={[styles.skeletonBlock, { width: 180, height: 16 }]} />
-          <View style={[styles.skeletonBlock, { width: 70, height: 12, marginTop: SPACING.sm }]} />
-          <View style={[styles.skeletonBlock, { width: "100%", height: 40, marginTop: SPACING.base }]} />
-        </View>
-      ))}
+        ))}
+      </Animated.View>
     </Animated.View>
   );
 }

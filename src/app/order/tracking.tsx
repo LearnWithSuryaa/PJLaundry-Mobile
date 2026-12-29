@@ -841,7 +841,7 @@ export default function OrderTrackingScreen() {
       <BlurView
         intensity={Platform.OS === "ios" ? 55 : 80}
         tint="light"
-        experimentalBlurMethod="dimezisBlurView"
+        blurMethod="none"
         style={[
           styles.bottomBar,
           { paddingBottom: Math.max(insets.bottom, 12) },

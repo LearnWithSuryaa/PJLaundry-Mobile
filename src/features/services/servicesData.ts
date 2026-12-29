@@ -2,6 +2,62 @@ import type { LucideIcon } from "lucide-react-native";
 
 export type ServiceCategory = "all" | "kiloan" | "satuan" | "special";
 
+export type LaundrySpeedOption = "regular" | "fast" | "super_fast";
+
+export type SpeedOptionConfig = {
+  id: LaundrySpeedOption;
+  label: string;
+  duration: string;
+  description: string;
+  extraPricePerUnit: number;
+};
+
+export const LAUNDRY_SPEED_OPTIONS: readonly SpeedOptionConfig[] = [
+  {
+    id: "regular",
+    label: "Reguler",
+    duration: "3 Hari Kerja",
+    description: "Pencucian higienis bertahap dengan tarif reguler hemat.",
+    extraPricePerUnit: 0,
+  },
+  {
+    id: "fast",
+    label: "Cepat",
+    duration: "1 Hari Kerja",
+    description: "Prioritas pengerjaan agar cucian selesai dalam 1 hari kerja.",
+    extraPricePerUnit: 3000,
+  },
+  {
+    id: "super_fast",
+    label: "Super Cepat",
+    duration: "6 Jam Kerja",
+    description: "Mesin khusus 1 pelanggan, selesai dan siap antar dalam 6 jam.",
+    extraPricePerUnit: 7000,
+  },
+] as const;
+
+export function normalizeSpeedOption(
+  raw?: string,
+  defaultExpress?: boolean,
+): LaundrySpeedOption {
+  if (raw === "fast") return "fast";
+  if (raw === "super_fast" || raw === "express") return "super_fast";
+  if (raw === "regular") return "regular";
+  return defaultExpress ? "fast" : "regular";
+}
+
+export function getSpeedExtraFee(
+  speedOption: LaundrySpeedOption,
+  isServiceExpress?: boolean,
+): number {
+  if (isServiceExpress) {
+    return speedOption === "super_fast" ? 4000 : 0;
+  }
+  if (speedOption === "fast") return 3000;
+  if (speedOption === "super_fast") return 7000;
+  return 0;
+}
+
 export type LaundryService = {
   id: string;
   name: string;

@@ -74,6 +74,8 @@ export class ApiRequestError extends Error {
 
 export interface CreateOrderPayload {
   pickup_address: string;
+  pickup_latitude?: number;
+  pickup_longitude?: number;
   pickup_date: string;
   pickup_slot: string;
   order_notes?: string;
@@ -84,6 +86,7 @@ export interface CreateOrderPayload {
   }[];
   outlet_id: string;
   detergent_id: "regular" | "lavender" | "sensitive" | "extra";
+  speed_option?: "regular" | "fast" | "super_fast";
   express_upgrade: boolean;
   promo_code?: string;
   payment_method: "qris_pickup" | "cash_pickup";
@@ -96,6 +99,7 @@ export interface PriceBreakdown {
   express_fee: number;
   detergent_fee: number;
   delivery_fee: number;
+  distance_km?: number | null;
   discount: number;
   total: number;
 }

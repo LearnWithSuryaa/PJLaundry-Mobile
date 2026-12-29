@@ -42,6 +42,8 @@ import {
   DETERGENT_OPTIONS,
   formatPickupDate,
   formatRupiah,
+  getSpeedExtraFee,
+  normalizeSpeedOption,
   PICKUP_TIME_SLOTS,
 } from "../../features/services/servicesData";
 import {
@@ -61,6 +63,8 @@ import type { LaundryService } from "../../features/services/servicesData";
 import { useAuth } from "../../features/auth/AuthProvider";
 import { sendInstantOrderNotification } from "../../features/device/notifications";
 import {
+  calculateDeliveryFee,
+  formatDistanceKm,
   triggerHapticImpact,
   triggerHapticNotification,
 } from "../../features/device/deviceAccess";
@@ -89,6 +93,9 @@ export default function OrderSummaryScreen() {
     notes?: string;
     outletId?: string;
     outletName?: string;
+    pickupLat?: string;
+    pickupLng?: string;
+    distanceKm?: string;
     promoCode?: string;
     speedOption?: string;
     subtotal?: string;
@@ -163,23 +170,47 @@ export default function OrderSummaryScreen() {
     return promos.find((item) => item.code.toUpperCase() === code) ?? null;
   }, [appliedPromoCode, promos]);
 
+  const parsedPickupLat = params.pickupLat ? Number(params.pickupLat) : NaN;
+  const parsedPickupLng = params.pickupLng ? Number(params.pickupLng) : NaN;
+  const hasPickupCoords =
+    Number.isFinite(parsedPickupLat) && Number.isFinite(parsedPickupLng);
+  const parsedDistanceKm = params.distanceKm ? Number(params.distanceKm) : NaN;
+  const fallbackDistanceKm = Number.isFinite(parsedDistanceKm)
+    ? parsedDistanceKm
+    : null;
+
+  const resolvedSpeedOption = normalizeSpeedOption(
+    params.speedOption,
+    selectedService?.isExpress,
+  );
+  const speedExtraPerUnit = selectedService
+    ? getSpeedExtraFee(resolvedSpeedOption, selectedService.isExpress)
+    : 0;
+
   const checkout = useMemo((): Omit<CreateOrderPayload, "request_key" | "expected_total"> | null => {
     if (!selectedService || !params.outletId || !params.pickupDate) return null;
     return {
       pickup_address: params.address || "",
+      ...(hasPickupCoords
+        ? {
+            pickup_latitude: parsedPickupLat,
+            pickup_longitude: parsedPickupLng,
+          }
+        : {}),
       pickup_date: params.pickupDate,
       pickup_slot: (params.slotId || "pagi") as "pagi",
       outlet_id: params.outletId,
       order_notes: params.notes?.trim() || undefined,
       detergent_id: (params.detergentId || "regular") as CreateOrderPayload["detergent_id"],
-      express_upgrade: params.speedOption === "express" && !selectedService.isExpress,
+      speed_option: resolvedSpeedOption,
+      express_upgrade: resolvedSpeedOption !== "regular" && !selectedService.isExpress,
       promo_code: appliedPromoCode.trim().toUpperCase() || undefined,
       payment_method: paymentMethod === "qris" ? "qris_pickup" : "cash_pickup",
       items: [{ service_id: selectedService.id, quantity, notes: selectedDetergent.name }],
     };
-  }, [selectedService, params.outletId, params.pickupDate, params.address, params.slotId,
-    params.notes, params.detergentId, params.speedOption, appliedPromoCode, paymentMethod,
-    quantity, selectedDetergent.name]);
+  }, [selectedService, params.outletId, params.pickupDate, params.address, hasPickupCoords,
+    parsedPickupLat, parsedPickupLng, params.slotId, params.notes, params.detergentId,
+    resolvedSpeedOption, appliedPromoCode, paymentMethod, quantity, selectedDetergent.name]);
   const quoteKey = JSON.stringify(checkout);
   const visibleQuoteError =
     quoteError?.key === quoteKey ? quoteError.message : null;
@@ -213,15 +244,16 @@ export default function OrderSummaryScreen() {
       quote?.key !== quoteKey &&
       quoteError?.key !== quoteKey,
   );
-  const isExpressUpgrade =
-    params.speedOption === "express" &&
-    Boolean(selectedService) &&
-    !selectedService?.isExpress;
   const fallbackSubtotal = selectedService
-    ? (selectedService.price + (isExpressUpgrade ? 5000 : 0)) * quantity
+    ? (selectedService.price + speedExtraPerUnit) * quantity
     : 0;
-  const fallbackDeliveryFee =
-    selectedService ? (fallbackSubtotal >= 30000 ? 0 : 5000) : 0;
+  const fallbackDeliveryFee = selectedService
+    ? calculateDeliveryFee(fallbackDistanceKm)
+    : 0;
+  const resolvedDistanceKm =
+    price && typeof price.distance_km === "number"
+      ? price.distance_km
+      : fallbackDistanceKm;
   const fallbackDetergentFee = selectedDetergent.extraPrice;
   const baseSubtotal = price
     ? price.service_subtotal + price.express_fee
@@ -893,7 +925,11 @@ export default function OrderSummaryScreen() {
           </View>
 
           <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Ongkos Kirim Kurir</Text>
+            <Text style={styles.detailLabel}>
+              {resolvedDistanceKm !== null
+                ? `Ongkos Kirim (${formatDistanceKm(resolvedDistanceKm)})`
+                : "Ongkos Kirim Kurir"}
+            </Text>
             <Text
               style={[
                 styles.detailValue,
@@ -901,7 +937,7 @@ export default function OrderSummaryScreen() {
               ]}
             >
               {initialDeliveryFee === 0
-                ? "Gratis (Promo Radius)"
+                ? "Gratis (Radius <= 5 km)"
                 : formatRupiah(initialDeliveryFee)}
             </Text>
           </View>
@@ -947,7 +983,7 @@ export default function OrderSummaryScreen() {
       <BlurView
         intensity={Platform.OS === "ios" ? 55 : 80}
         tint="light"
-        experimentalBlurMethod="dimezisBlurView"
+        blurMethod="none"
         style={[
           styles.bottomBar,
           { paddingBottom: Math.max(insets.bottom, 12) },

@@ -34,12 +34,13 @@ import ScalePressable from "../../components/common/ScalePressable";
 
 import {
   formatRupiah,
+  getSpeedExtraFee,
+  LAUNDRY_SPEED_OPTIONS,
+  type LaundrySpeedOption,
 } from "../../features/services/servicesData";
 import { getServices } from "../../features/services/servicesApi";
 import type { LaundryService } from "../../features/services/servicesData";
 import { COLORS, RADIUS, SHADOWS, TOUCH_TARGET } from "../../theme/tokens";
-
-type SpeedOption = "regular" | "express";
 
 export default function ServiceDetailScreen() {
   const router = useRouter();
@@ -80,19 +81,19 @@ export default function ServiceDetailScreen() {
   const [quantity, setQuantity] = useState<number>(
     service ? service.minOrder : 1,
   );
-  const [speedOption, setSpeedOption] = useState<SpeedOption>(
-    service?.isExpress ? "express" : "regular",
+  const [speedOption, setSpeedOption] = useState<LaundrySpeedOption>(
+    service?.isExpress ? "fast" : "regular",
   );
-  const [estimatedDuration, setEstimatedDuration] = useState("Regular 2 Hari");
+  const [estimatedDuration, setEstimatedDuration] = useState("Reguler · 3 Hari Kerja");
   const [estimatedCompletionTime, setEstimatedCompletionTime] = useState(
-    "Selesai dalam 48 jam kerja",
+    "Pencucian higienis bertahap dengan tarif reguler hemat.",
   );
 
   useEffect(() => {
     if (service) {
       const timer = setTimeout(() => {
         setQuantity(service.minOrder);
-        setSpeedOption(service.isExpress ? "express" : "regular");
+        setSpeedOption(service.isExpress ? "fast" : "regular");
       }, 0);
 
       return () => clearTimeout(timer);
@@ -102,17 +103,11 @@ export default function ServiceDetailScreen() {
   // 2. useEffect: Mengupdate estimasi waktu pengerjaan otomatis saat paket dipilih
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (speedOption === "express") {
-        setEstimatedDuration("Express 6 Jam");
-        setEstimatedCompletionTime(
-          "Prioritas mesin tunggal, cucian siap diantar dalam 6 jam.",
-        );
-      } else {
-        setEstimatedDuration(service?.duration ?? "Regular 2 Hari");
-        setEstimatedCompletionTime(
-          "Pencucian bertahap higienis dengan waktu pengerjaan standar 2 hari kerja.",
-        );
-      }
+      const selected =
+        LAUNDRY_SPEED_OPTIONS.find((opt) => opt.id === speedOption) ??
+        LAUNDRY_SPEED_OPTIONS[0];
+      setEstimatedDuration(`${selected.label} · ${selected.duration}`);
+      setEstimatedCompletionTime(selected.description);
     }, 0);
 
     return () => clearTimeout(timer);
@@ -124,13 +119,10 @@ export default function ServiceDetailScreen() {
     return services.filter((s) => s.id !== service.id).slice(0, 3);
   }, [service, services]);
 
-  // Hitung harga per unit sesuai kecepatan (Express +Rp 5.000/unit jika bukan default express)
+  // Hitung harga per unit sesuai 3 skema kecepatan (Reguler +0, Cepat +Rp 3.000, Super Cepat +Rp 7.000)
   const effectivePrice = useMemo(() => {
     if (!service) return 0;
-    if (speedOption === "express" && !service.isExpress) {
-      return service.price + 5000;
-    }
-    return service.price;
+    return service.price + getSpeedExtraFee(speedOption, service.isExpress);
   }, [service, speedOption]);
 
   const estimatedTotal = effectivePrice * quantity;
@@ -284,90 +276,89 @@ export default function ServiceDetailScreen() {
               cucianmu.
             </Text>
 
-            <View style={styles.speedOptionsGrid}>
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityLabel="Pilih mode regular 2 hari"
-                accessibilityState={{ selected: speedOption === "regular" }}
-                onPress={() => setSpeedOption("regular")}
-                style={({ pressed }) => [
-                  styles.speedCardTouch,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.speedCardSurface,
-                    speedOption === "regular"
-                      ? styles.speedCardSelected
-                      : styles.speedCardUnselected,
-                  ]}
-                >
-                  <View style={styles.speedHeaderRow}>
-                    <Clock
-                      size={18}
-                      color={
-                        speedOption === "regular"
-                          ? COLORS.brandBlueDark
-                          : COLORS.textSecondary
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.speedOptionName,
-                        speedOption === "regular" &&
-                          styles.speedOptionNameActive,
-                      ]}
-                    >
-                      Regular
-                    </Text>
-                  </View>
-                  <Text style={styles.speedDurationText}>2 Hari Kerja</Text>
-                  <Text style={styles.speedPriceHint}>Tarif Standar</Text>
-                </View>
-              </Pressable>
+            <View style={styles.speedOptionsList}>
+              {LAUNDRY_SPEED_OPTIONS.map((option) => {
+                const isSelected = speedOption === option.id;
+                const extraFee = getSpeedExtraFee(option.id, service.isExpress);
+                const optionUnitPrice = service.price + extraFee;
+                const isSuperFast = option.id === "super_fast";
 
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityLabel="Pilih mode kilat express 6 jam"
-                accessibilityState={{ selected: speedOption === "express" }}
-                onPress={() => setSpeedOption("express")}
-                style={({ pressed }) => [
-                  styles.speedCardTouch,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View
-                  style={[
-                    styles.speedCardSurface,
-                    speedOption === "express"
-                      ? styles.speedCardSelectedExpress
-                      : styles.speedCardUnselected,
-                  ]}
-                >
-                  <View style={styles.speedHeaderRow}>
-                    <Zap
-                      size={18}
-                      color={
-                        speedOption === "express"
-                          ? COLORS.brandOrange
-                          : COLORS.textSecondary
-                      }
-                    />
-                    <Text
+                return (
+                  <Pressable
+                    key={option.id}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Pilih mode ${option.label} ${option.duration}`}
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => setSpeedOption(option.id)}
+                    style={({ pressed }) => [pressed && styles.pressed]}
+                  >
+                    <View
                       style={[
-                        styles.speedOptionName,
-                        speedOption === "express" &&
-                          styles.speedOptionNameActiveExpress,
+                        styles.speedCardSurface,
+                        isSelected
+                          ? isSuperFast
+                            ? styles.speedCardSelectedExpress
+                            : styles.speedCardSelected
+                          : styles.speedCardUnselected,
                       ]}
                     >
-                      Express Kilat
-                    </Text>
-                  </View>
-                  <Text style={styles.speedDurationText}>6 Jam Selesai</Text>
-                  <Text style={styles.speedPriceHint}>Prioritas Cepat</Text>
-                </View>
-              </Pressable>
+                      <View style={styles.speedRowBetween}>
+                        <View style={styles.speedHeaderRow}>
+                          {isSuperFast ? (
+                            <Zap
+                              size={17}
+                              color={
+                                isSelected
+                                  ? COLORS.textOnWarm
+                                  : COLORS.textSecondary
+                              }
+                            />
+                          ) : (
+                            <Clock
+                              size={17}
+                              color={
+                                isSelected
+                                  ? COLORS.brandBlueDark
+                                  : COLORS.textSecondary
+                              }
+                            />
+                          )}
+                          <View>
+                            <Text
+                              style={[
+                                styles.speedOptionName,
+                                isSelected &&
+                                  (isSuperFast
+                                    ? styles.speedOptionNameActiveExpress
+                                    : styles.speedOptionNameActive),
+                              ]}
+                            >
+                              {option.label} · {option.duration}
+                            </Text>
+                            <Text style={styles.speedPriceHint}>
+                              {extraFee === 0
+                                ? "Tarif standar"
+                                : `+${formatRupiah(extraFee)}/${service.unit}`}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <Text
+                          style={[
+                            styles.speedDurationText,
+                            isSelected &&
+                              (isSuperFast
+                                ? styles.speedOptionNameActiveExpress
+                                : styles.speedOptionNameActive),
+                          ]}
+                        >
+                          {formatRupiah(optionUnitPrice)}/{service.unit}
+                        </Text>
+                      </View>
+                    </View>
+                  </Pressable>
+                );
+              })}
             </View>
 
             {/* Banner Estimasi Dinamis (diperbarui oleh useEffect) */}
@@ -555,7 +546,7 @@ export default function ServiceDetailScreen() {
         <BlurView
           intensity={Platform.OS === "ios" ? 55 : 80}
           tint="light"
-          experimentalBlurMethod="dimezisBlurView"
+          blurMethod="none"
           style={[
             styles.bottomStickyBar,
             { paddingBottom: Math.max(insets.bottom, 12) },
@@ -743,17 +734,20 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginTop: 3,
   },
-  speedOptionsGrid: {
-    flexDirection: "row",
+  speedOptionsList: {
     gap: 10,
     marginTop: 12,
   },
-  speedCardTouch: {
-    flex: 1,
+  speedRowBetween: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
   },
   speedCardSurface: {
     borderRadius: RADIUS.input,
-    padding: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     borderWidth: 1.5,
   },
   speedCardUnselected: {
@@ -761,20 +755,21 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceSecondary,
   },
   speedCardSelected: {
-    borderColor: COLORS.brandBlue,
+    borderColor: COLORS.brandBlueDark,
     backgroundColor: COLORS.brandBlueSoft,
   },
   speedCardSelectedExpress: {
-    borderColor: COLORS.brandOrange,
+    borderColor: COLORS.textOnWarm,
     backgroundColor: COLORS.brandOrangeSoft,
   },
   speedHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 10,
+    flex: 1,
   },
   speedOptionName: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: "700",
     color: COLORS.textPrimary,
   },
@@ -782,16 +777,16 @@ const styles = StyleSheet.create({
     color: COLORS.brandBlueDark,
   },
   speedOptionNameActiveExpress: {
-    color: COLORS.brandOrange,
+    color: COLORS.textOnWarm,
   },
   speedDurationText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: "700",
     color: COLORS.textPrimary,
-    marginTop: 6,
+    fontVariant: ["tabular-nums"],
   },
   speedPriceHint: {
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.textSecondary,
     marginTop: 2,
   },

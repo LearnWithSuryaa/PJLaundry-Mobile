@@ -37,13 +37,16 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import AppGlassHeader from "../../components/common/AppGlassHeader";
 import LiquidBackdrop from "../../components/common/LiquidBackdrop";
 import ScalePressable from "../../components/common/ScalePressable";
+import LocationMapPickerModal from "../../components/order/LocationMapPickerModal";
 
 import {
   DETERGENT_OPTIONS,
   formatRupiah,
+  getSpeedExtraFee,
   hasAnySlotAvailable,
   isSlotAvailable,
   getUpcomingPickupDates,
+  normalizeSpeedOption,
   PICKUP_TIME_SLOTS,
 } from "../../features/services/servicesData";
 import { getServices } from "../../features/services/servicesApi";
@@ -54,9 +57,11 @@ import {
   type SavedAddress,
 } from "../../features/profile/savedProfileStorage";
 import {
+  calculateDeliveryFee,
   calculateDistanceKm,
   type Coordinates,
   formatDistanceKm,
+  geocodePickupAddress,
   requestCurrentLocation,
   resolveReadableAddress,
   triggerHapticImpact,
@@ -171,9 +176,52 @@ export default function OrderPickupFormScreen() {
   const [addressError, setAddressError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isLocatingAddress, setIsLocatingAddress] = useState<boolean>(false);
+  const [isGeocodingAddress, setIsGeocodingAddress] = useState<boolean>(false);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState<boolean>(false);
   const [locationNotice, setLocationNotice] = useState<string | null>(null);
   const [canOpenLocationSettings, setCanOpenLocationSettings] = useState<boolean>(false);
   const [orderNotes, setOrderNotes] = useState<string>("");
+  const lastGpsAddressRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const trimmed = pickupAddress.trim();
+    if (trimmed.length < 8) {
+      setUserCoords(null);
+      setIsGeocodingAddress(false);
+      return;
+    }
+    if (lastGpsAddressRef.current && trimmed === lastGpsAddressRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    setIsGeocodingAddress(true);
+    const timerId = setTimeout(() => {
+      void geocodePickupAddress(trimmed)
+        .then((coords) => {
+          if (cancelled) return;
+          setUserCoords(coords);
+        })
+        .finally(() => {
+          if (!cancelled) setIsGeocodingAddress(false);
+        });
+    }, 650);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+    };
+  }, [pickupAddress]);
+
+  const handleConfirmMapPoint = (picked: { coords: Coordinates; address: string }) => {
+    lastGpsAddressRef.current = picked.address.trim();
+    setUserCoords(picked.coords);
+    setPickupAddress(picked.address);
+    setAddressError(null);
+    setLocationNotice(null);
+    setIsMapPickerOpen(false);
+    void triggerHapticNotification(Haptics.NotificationFeedbackType.Success);
+  };
 
   const handleUseCurrentLocation = async () => {
     void triggerHapticImpact(Haptics.ImpactFeedbackStyle.Light);
@@ -191,6 +239,7 @@ export default function OrderPickupFormScreen() {
     }
 
     const resolvedAddress = await resolveReadableAddress(result.coords);
+    lastGpsAddressRef.current = resolvedAddress.trim();
     setUserCoords(result.coords);
     if (outlets.length > 0) {
       const nearest = [...outlets].sort(
@@ -216,24 +265,47 @@ export default function OrderPickupFormScreen() {
 
   const pickupDates = useMemo(() => getUpcomingPickupDates(), []);
 
-  const isExpressUpgrade =
-    params.speedOption === "express" &&
-    Boolean(selectedService) &&
-    !selectedService?.isExpress;
+  const resolvedSpeedOption = normalizeSpeedOption(
+    params.speedOption,
+    selectedService?.isExpress,
+  );
+  const speedExtraPerUnit = selectedService
+    ? getSpeedExtraFee(resolvedSpeedOption, selectedService.isExpress)
+    : 0;
+
+  const selectedOutlet = useMemo(
+    () => outlets.find((o) => o.id === selectedOutletId) ?? null,
+    [outlets, selectedOutletId],
+  );
+
+  const selectedOutletDistanceKm = useMemo(() => {
+    if (!userCoords || !selectedOutlet) return null;
+    if (
+      typeof selectedOutlet.latitude !== "number" ||
+      typeof selectedOutlet.longitude !== "number"
+    ) {
+      return null;
+    }
+    return Number(
+      calculateDistanceKm(userCoords, {
+        latitude: selectedOutlet.latitude,
+        longitude: selectedOutlet.longitude,
+      }).toFixed(2),
+    );
+  }, [selectedOutlet, userCoords]);
 
   // [MODUL 2 - useEffect]
-  // Otomatis hitung total harga + ongkir + biaya detergen secara reaktif
-  // ketika quantity, paket layanan, atau opsi detergen berubah
+  // Otomatis hitung total harga + ongkir berbasis jarak radius 5 km + biaya detergen secara reaktif
   useEffect(() => {
     const timerId = setTimeout(() => {
       if (!selectedService) return;
-      const unitPrice = selectedService.price + (isExpressUpgrade ? 5000 : 0);
+      const unitPrice = selectedService.price + speedExtraPerUnit;
       const baseSubtotal = unitPrice * quantity;
       const detergent = DETERGENT_OPTIONS.find((d) => d.id === selectedDetergentId);
       const extraDetergent = detergent ? detergent.extraPrice : 0;
 
-      // Logika perhitungan ongkir: Gratis jika subtotal >= 30.000, selain itu Rp 5.000
-      const calculatedDelivery = baseSubtotal >= 30000 ? 0 : 5000;
+      // Gratis jika masih dalam radius 5 km dari outlet; selebihnya Rp 2.000/km
+      const calculatedDelivery = calculateDeliveryFee(selectedOutletDistanceKm);
       const finalTotal = baseSubtotal + extraDetergent + calculatedDelivery;
 
       setSubtotalService(baseSubtotal);
@@ -243,7 +315,13 @@ export default function OrderPickupFormScreen() {
     }, 0);
 
     return () => clearTimeout(timerId);
-  }, [selectedService, quantity, selectedDetergentId, isExpressUpgrade]);
+  }, [
+    selectedService,
+    quantity,
+    selectedDetergentId,
+    speedExtraPerUnit,
+    selectedOutletDistanceKm,
+  ]);
 
   // ==========================================================================
   // [MODUL 2 - Fungsi Router Lain]
@@ -304,8 +382,14 @@ export default function OrderPickupFormScreen() {
         notes: orderNotes,
         outletId: selectedOutlet?.id ?? "",
         outletName: selectedOutlet?.name ?? "",
+        pickupLat: userCoords ? userCoords.latitude.toString() : "",
+        pickupLng: userCoords ? userCoords.longitude.toString() : "",
+        distanceKm:
+          selectedOutletDistanceKm !== null
+            ? selectedOutletDistanceKm.toString()
+            : "",
         promoCode: params.promoCode ?? "",
-        speedOption: isExpressUpgrade ? "express" : "regular",
+        speedOption: resolvedSpeedOption,
         subtotal: subtotalService.toString(),
         deliveryFee: deliveryFee.toString(),
         detergentFee: detergentFee.toString(),
@@ -388,7 +472,11 @@ export default function OrderPickupFormScreen() {
           </View>
           <Text style={styles.serviceSubDetail}>
             Jumlah: {quantity} {selectedService.unit} · Durasi:{" "}
-            {isExpressUpgrade ? "Express Kilat (6 Jam)" : selectedService.duration}
+            {resolvedSpeedOption === "super_fast"
+              ? "Super Cepat (6 Jam Kerja)"
+              : resolvedSpeedOption === "fast"
+                ? "Cepat (1 Hari Kerja)"
+                : "Reguler (3 Hari Kerja)"}
           </Text>
         </View>
 
@@ -439,24 +527,38 @@ export default function OrderPickupFormScreen() {
             </ScrollView>
           ) : null}
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Gunakan lokasi perangkat saat ini untuk alamat penjemputan"
-            disabled={isLocatingAddress}
-            onPress={handleUseCurrentLocation}
-            style={({ pressed }) => [pressed && styles.pressed]}
-          >
-            <View style={styles.useLocationButton}>
-              {isLocatingAddress ? (
-                <ActivityIndicator size="small" color={COLORS.brandBlueDark} />
-              ) : (
-                <Navigation size={15} color={COLORS.brandBlueDark} />
-              )}
-              <Text style={styles.useLocationButtonText}>
-                {isLocatingAddress ? "Mengambil Lokasi GPS..." : "Gunakan Lokasi Saat Ini"}
-              </Text>
-            </View>
-          </Pressable>
+          <View style={styles.locationActionsRow}>
+            <ScalePressable
+              accessibilityRole="button"
+              accessibilityLabel="Pilih titik lokasi penjemputan di peta"
+              onPress={() => setIsMapPickerOpen(true)}
+              style={styles.locationActionFlex}
+            >
+              <View style={styles.pickMapButton}>
+                <MapPin size={15} color={COLORS.textOnAccent} />
+                <Text style={styles.pickMapButtonText}>Pilih di Peta</Text>
+              </View>
+            </ScalePressable>
+
+            <ScalePressable
+              accessibilityRole="button"
+              accessibilityLabel="Gunakan lokasi perangkat saat ini untuk alamat penjemputan"
+              disabled={isLocatingAddress}
+              onPress={handleUseCurrentLocation}
+              style={styles.locationActionFlex}
+            >
+              <View style={styles.useLocationButton}>
+                {isLocatingAddress ? (
+                  <ActivityIndicator size="small" color={COLORS.brandBlueDark} />
+                ) : (
+                  <Navigation size={15} color={COLORS.brandBlueDark} />
+                )}
+                <Text style={styles.useLocationButtonText} numberOfLines={1}>
+                  {isLocatingAddress ? "Mengambil GPS..." : "Lokasi Saat Ini"}
+                </Text>
+              </View>
+            </ScalePressable>
+          </View>
 
           {locationNotice ? (
             <View style={styles.locationWarningBox}>
@@ -792,14 +894,26 @@ export default function OrderPickupFormScreen() {
             </Text>
           </View>
           <View style={styles.calculationRow}>
-            <Text style={styles.calculationLabel}>Ongkos Kirim Kurir:</Text>
+            <Text style={styles.calculationLabel}>
+              {isGeocodingAddress
+                ? "Ongkos Kirim (menghitung jarak...):"
+                : selectedOutletDistanceKm !== null
+                  ? `Ongkos Kirim (${formatDistanceKm(selectedOutletDistanceKm)}):`
+                  : "Ongkos Kirim Kurir:"}
+            </Text>
             <Text
               style={[
                 styles.calculationVal,
-                deliveryFee === 0 && styles.freeOngkir,
+                !isGeocodingAddress && deliveryFee === 0 && styles.freeOngkir,
               ]}
             >
-              {deliveryFee === 0 ? "Gratis (Promo)" : formatRupiah(deliveryFee)}
+              {isGeocodingAddress
+                ? "..."
+                : deliveryFee === 0
+                  ? selectedOutletDistanceKm !== null
+                    ? "Gratis (<= 5 km)"
+                    : "Gratis (Radius 5 km)"
+                  : formatRupiah(deliveryFee)}
             </Text>
           </View>
           <View style={styles.calcDivider} />
@@ -821,7 +935,7 @@ export default function OrderPickupFormScreen() {
       <BlurView
         intensity={Platform.OS === "ios" ? 55 : 80}
         tint="light"
-        experimentalBlurMethod="dimezisBlurView"
+        blurMethod="none"
         style={[
           styles.bottomBar,
           { paddingBottom: Math.max(insets.bottom, 12) },
@@ -847,6 +961,25 @@ export default function OrderPickupFormScreen() {
           </View>
         </ScalePressable>
       </BlurView>
+
+      <LocationMapPickerModal
+        visible={isMapPickerOpen}
+        initialCoords={userCoords}
+        selectedOutlet={
+          selectedOutlet &&
+          typeof selectedOutlet.latitude === "number" &&
+          typeof selectedOutlet.longitude === "number"
+            ? {
+                id: selectedOutlet.id,
+                name: selectedOutlet.name,
+                latitude: selectedOutlet.latitude,
+                longitude: selectedOutlet.longitude,
+              }
+            : null
+        }
+        onClose={() => setIsMapPickerOpen(false)}
+        onConfirm={handleConfirmMapPoint}
+      />
     </View>
   );
 }
@@ -943,6 +1076,31 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+  },
+  locationActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginBottom: 10,
+  },
+  locationActionFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  pickMapButton: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.input,
+    backgroundColor: COLORS.brandBlueDark,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  pickMapButtonText: {
+    color: COLORS.textOnAccent,
+    fontSize: 13,
+    fontWeight: "700",
   },
   useLocationButton: {
     minHeight: TOUCH_TARGET.min,

@@ -169,6 +169,55 @@ export async function resolveReadableAddress(coords: Coordinates): Promise<strin
 }
 
 /**
+ * Forward-geocode a typed pickup address into coordinates so delivery distance
+ * and fee update automatically even when the user edits the address manually.
+ */
+export async function geocodePickupAddress(
+  address: string,
+): Promise<Coordinates | null> {
+  const trimmed = address.trim();
+  if (trimmed.length < 5) return null;
+
+  if (Platform.OS !== "web") {
+    try {
+      const results = await Location.geocodeAsync(trimmed);
+      const first = results[0];
+      if (
+        first &&
+        Number.isFinite(first.latitude) &&
+        Number.isFinite(first.longitude)
+      ) {
+        return { latitude: first.latitude, longitude: first.longitude };
+      }
+    } catch {
+      // Fall through to Nominatim fallback below.
+    }
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=id&q=${encodeURIComponent(trimmed)}`;
+    const response = await fetch(url, {
+      headers: { Accept: "application/json", "User-Agent": "PJLaundryMobile/1.0" },
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const rows = (await response.json()) as Array<{ lat?: string; lon?: string }>;
+    const lat = Number(rows[0]?.lat);
+    const lon = Number(rows[0]?.lon);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      return { latitude: lat, longitude: lon };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
  * Compute great-circle distance in kilometers using the Haversine formula.
  */
 export function calculateDistanceKm(from: Coordinates, to: Coordinates): number {
@@ -186,6 +235,22 @@ export function calculateDistanceKm(from: Coordinates, to: Coordinates): number 
 
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return earthRadiusKm * c;
+}
+
+export const FREE_DELIVERY_RADIUS_KM = 5;
+export const DELIVERY_FEE_PER_EXTRA_KM = 2000;
+
+export function calculateDeliveryFee(distanceKm: number | null): number {
+  if (
+    distanceKm === null ||
+    !Number.isFinite(distanceKm) ||
+    distanceKm <= FREE_DELIVERY_RADIUS_KM
+  ) {
+    return 0;
+  }
+  return (
+    Math.ceil(distanceKm - FREE_DELIVERY_RADIUS_KM) * DELIVERY_FEE_PER_EXTRA_KM
+  );
 }
 
 export function formatDistanceKm(distanceKm: number): string {

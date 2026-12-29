@@ -40,7 +40,7 @@ export default function AppGlassHeader({
     <BlurView
       intensity={Platform.OS === "ios" ? 45 : 70}
       tint="light"
-      experimentalBlurMethod="dimezisBlurView"
+      blurMethod="none"
       style={[styles.header, { paddingTop: insets.top + 6 }]}
     >
       <View style={styles.row}>

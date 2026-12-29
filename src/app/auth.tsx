@@ -131,18 +131,11 @@ export default function AuthScreen() {
               }
             }}
             style={({ pressed }) => [
-              styles.backTouch,
+              styles.backButton,
               pressed && styles.pressed,
             ]}
           >
-            <View style={styles.backSurface}>
-              <ArrowLeft
-                size={14}
-                color={COLORS.textSecondary}
-                strokeWidth={2.4}
-              />
-              <Text style={styles.backButtonText}>Kembali</Text>
-            </View>
+            <ArrowLeft size={20} color={COLORS.textPrimary} strokeWidth={2.2} />
           </Pressable>
 
           {/* Brand + judul */}
@@ -423,26 +416,16 @@ const styles = StyleSheet.create({
     paddingBottom: SPACING.xl,
   },
 
-  backTouch: {
+  backButton: {
     alignSelf: "flex-start",
-    minHeight: TOUCH_TARGET.min,
-    justifyContent: "center",
-  },
-  backSurface: {
-    flexDirection: "row",
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
     alignItems: "center",
-    gap: 5,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    justifyContent: "center",
     borderRadius: RADIUS.full,
     backgroundColor: COLORS.surfacePrimary,
     borderWidth: 1,
     borderColor: COLORS.borderDefault,
-  },
-  backButtonText: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-    fontWeight: "600",
   },
 
   heading: {

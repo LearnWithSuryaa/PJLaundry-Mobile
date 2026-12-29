@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "PJLaundry",
-    "slug": "pjlaundry-mobile",
+    "slug": "suryaa",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -16,9 +16,7 @@
       "package": "com.pjlaundry.mobile",
       "versionCode": 1,
       "googleServicesFile": "./google-services.json",
-      "permissions": [
-        "android.permission.POST_NOTIFICATIONS"
-      ],
+      "permissions": ["android.permission.POST_NOTIFICATIONS"],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -62,7 +60,7 @@
     },
     "extra": {
       "eas": {
-        "projectId": "fa058a3f-9f54-4fa9-829d-1f4b4b9062e5"
+        "projectId": "15a67b7a-b13b-4588-a51e-62efa1e71650"
       }
     }
   }

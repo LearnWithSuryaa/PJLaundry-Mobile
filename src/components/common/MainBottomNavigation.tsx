@@ -104,7 +104,7 @@ export default function MainBottomNavigation(_props: MainBottomNavigationProps) 
       <BlurView
         intensity={Platform.OS === "ios" ? 60 : 85}
         tint="light"
-        experimentalBlurMethod="dimezisBlurView"
+        blurMethod="none"
         style={styles.glassBar}
       >
         <View style={styles.row}>
